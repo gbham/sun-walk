@@ -32,6 +32,7 @@ export type SuggestionPlaceCategory = 'miradouro' | 'square';
 export interface SunlitSuggestionsRequest {
   near: GeoPoint;
   timestampMs: number;
+  maxDistanceMeters?: number;
   limit?: number;
 }
 
@@ -46,6 +47,7 @@ export interface SunlitPlaceSuggestion {
 
 const DEFAULT_SEARCH_LIMIT = 8;
 const DEFAULT_SUGGESTIONS_LIMIT = 5;
+const DEFAULT_MAX_SUGGESTION_DISTANCE_METERS = 1500;
 const METERS_PER_DEG_LAT = 111_320;
 
 export function approxDistanceMeters(a: GeoPoint, b: GeoPoint): number {
@@ -142,10 +144,15 @@ export function suggestSunlitPlacesInPack(
 
   const binIndex = azimuthToBin(azimuthDeg, pack.azimuthBins);
   const limit = request.limit ?? DEFAULT_SUGGESTIONS_LIMIT;
+  const maxDistanceMeters =
+    request.maxDistanceMeters ?? DEFAULT_MAX_SUGGESTION_DISTANCE_METERS;
   const suggestions: SunlitPlaceSuggestion[] = [];
 
   for (const place of pack.places) {
     if (!isSuggestionCategory(place.category)) continue;
+
+    const distanceMeters = Math.round(approxDistanceMeters(request.near, place));
+    if (distanceMeters > maxDistanceMeters) continue;
 
     const nearestSegmentId = findNearestStreetSegment(place, segments);
     if (nearestSegmentId === null) continue;
@@ -163,7 +170,7 @@ export function suggestSunlitPlacesInPack(
       category: place.category,
       lat: place.lat,
       lon: place.lon,
-      distanceMeters: Math.round(approxDistanceMeters(request.near, place)),
+      distanceMeters,
       sunlit: true,
     });
   }

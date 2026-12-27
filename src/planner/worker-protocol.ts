@@ -47,76 +47,53 @@ export function createPlannerWorkerHandler(): (
 
   return (request: PlannerWorkerRequest): PlannerWorkerResponse => {
     try {
+      if (request.type === 'load-pack') {
+        planner = createWalkPlanner(request.packBuffer);
+        return {
+          id: request.id,
+          ok: true,
+          type: 'pack-loaded',
+          packInfo: planner.getPackInfo(),
+        };
+      }
+
+      if (!planner) {
+        return {
+          id: request.id,
+          ok: false,
+          error: 'City Pack is not loaded yet',
+        };
+      }
+
       switch (request.type) {
-        case 'load-pack': {
-          planner = createWalkPlanner(request.packBuffer);
-          return {
-            id: request.id,
-            ok: true,
-            type: 'pack-loaded',
-            packInfo: planner.getPackInfo(),
-          };
-        }
-        case 'evaluate-sun-map': {
-          if (!planner) {
-            return {
-              id: request.id,
-              ok: false,
-              error: 'City Pack is not loaded yet',
-            };
-          }
+        case 'evaluate-sun-map':
           return {
             id: request.id,
             ok: true,
             type: 'sun-map',
             snapshot: planner.evaluateSunMap(request.timestampMs),
           };
-        }
-        case 'plan-sunny-routes': {
-          if (!planner) {
-            return {
-              id: request.id,
-              ok: false,
-              error: 'City Pack is not loaded yet',
-            };
-          }
+        case 'plan-sunny-routes':
           return {
             id: request.id,
             ok: true,
             type: 'sunny-routes',
             plan: planner.planSunnyRoutes(request.request),
           };
-        }
-        case 'search-places': {
-          if (!planner) {
-            return {
-              id: request.id,
-              ok: false,
-              error: 'City Pack is not loaded yet',
-            };
-          }
+        case 'search-places':
           return {
             id: request.id,
             ok: true,
             type: 'place-search-results',
             results: planner.searchPlaces(request.request),
           };
-        }
-        case 'suggest-sunlit-places': {
-          if (!planner) {
-            return {
-              id: request.id,
-              ok: false,
-              error: 'City Pack is not loaded yet',
-            };
-          }
+        case 'suggest-sunlit-places':
           return {
             id: request.id,
             ok: true,
             type: 'sunlit-suggestions',
             suggestions: planner.suggestSunlitPlaces(request.request),
           };
-        }
       }
     } catch (err) {
       return {

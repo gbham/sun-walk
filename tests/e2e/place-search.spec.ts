@@ -9,9 +9,41 @@ const LISBON_MIDDAY_ISO = '2025-03-20T12:30:00Z';
 
 async function expectNoPermanentMapPoiPins(
   page: import('@playwright/test').Page,
+  checkCanvasForUnrequestedPins = false,
 ) {
   await expect(page.locator('.maplibregl-marker')).toHaveCount(0);
   await expect(page.locator('[data-testid*="poi-pin"]')).toHaveCount(0);
+
+  if (checkCanvasForUnrequestedPins) {
+    // Before any destination is selected, no red destination/POI pin pixels (#dc2626) should appear on the canvas
+    const redPinPixels = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        'canvas.maplibregl-canvas',
+      );
+      if (!canvas) throw new Error('MapLibre canvas not found');
+      const offscreen = document.createElement('canvas');
+      offscreen.width = canvas.width;
+      offscreen.height = canvas.height;
+      const ctx = offscreen.getContext('2d');
+      if (!ctx) throw new Error('Could not create 2D context');
+      ctx.drawImage(canvas, 0, 0);
+      const { data } = ctx.getImageData(
+        0,
+        0,
+        offscreen.width,
+        offscreen.height,
+      );
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 200) continue;
+        if (data[i] > 195 && data[i + 1] < 70 && data[i + 2] < 70) {
+          count++;
+        }
+      }
+      return count;
+    });
+    expect(redPinPixels).toBe(0);
+  }
 }
 
 test.describe('PWA UI seam — Local in-pack place search and nearby Sunlit suggestions', () => {
@@ -28,7 +60,7 @@ test.describe('PWA UI seam — Local in-pack place search and nearby Sunlit sugg
       timeout: 15_000,
     });
 
-    await expectNoPermanentMapPoiPins(page);
+    await expectNoPermanentMapPoiPins(page, true);
 
     // Record every network request fired after the map is ready
     const searchPhaseRequests: string[] = [];

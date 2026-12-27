@@ -4,6 +4,7 @@ import {
   type PlaceEntry,
   type StreetSegmentInput,
 } from '../../src/city-pack/format';
+import { createMutedBasemapStyle } from '../../src/map/sun-map-style';
 import { createWalkPlanner } from '../../src/planner/walk-planner';
 import { createPlannerWorkerHandler } from '../../src/planner/worker-protocol';
 
@@ -211,6 +212,27 @@ describe('Walk Planner seam — local place search and nearby Sunlit suggestions
         timestampMs: LISBON_BELOW_CUTOFF_MS,
       }),
     ).toEqual([]);
+
+    // Distant Sunlit spots beyond maxDistanceMeters are excluded
+    expect(
+      planner
+        .suggestSunlitPlaces({
+          near: { lat: 38.7102, lon: -9.1364 },
+          timestampMs: LISBON_MIDDAY_MS,
+          maxDistanceMeters: 30,
+        })
+        .map((s) => s.name),
+    ).toEqual(['Miradouro de Santa Luzia']);
+  });
+
+  it('keeps the map style free of permanent POI pin layers', () => {
+    const style = createMutedBasemapStyle('/fixtures/lisbon-baixa-buildings.geojson');
+    expect(style.layers.filter((layer) => layer.type === 'symbol')).toEqual([]);
+    expect(
+      style.layers
+        .filter((layer) => layer.type === 'circle')
+        .map((layer) => layer.id),
+    ).toEqual(['route-endpoints-circle']);
   });
 
   it('serves search-places and suggest-sunlit-places across the Worker protocol boundary', () => {

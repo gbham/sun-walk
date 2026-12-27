@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GeoPoint } from '../city-pack/format';
-import { findNearestStreetSegment } from '../debug/field-debug';
+import { findNearestStreetSegment } from '../planner/segment-sun';
 import {
   isWithinLisbonBounds,
   LISBON_CENTER,
@@ -54,6 +54,11 @@ const MINUTE_MS = 60_000;
 const GEOLOCATION_TIMEOUT_MS = 5_000;
 const TAP_HIT_RADIUS_PX = 16;
 
+interface RouteEndpointSelection {
+  point: GeoPoint;
+  name?: string;
+}
+
 interface MapStatus {
   ready: boolean;
   error: string | null;
@@ -97,12 +102,10 @@ export function SunMap() {
   }, [activeSegmentId, status.ready]);
 
   const [gpsOrigin, setGpsOrigin] = useState<GeoPoint | null>(null);
-  const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
-  const [originPlaceName, setOriginPlaceName] = useState<string | null>(null);
-  const [destination, setDestination] = useState<GeoPoint | null>(null);
-  const [destinationPlaceName, setDestinationPlaceName] = useState<
-    string | null
-  >(null);
+  const [customOrigin, setCustomOrigin] =
+    useState<RouteEndpointSelection | null>(null);
+  const [destination, setDestination] =
+    useState<RouteEndpointSelection | null>(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
   const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
@@ -113,7 +116,7 @@ export function SunMap() {
     SunlitPlaceSuggestion[]
   >([]);
 
-  const effectiveOrigin = customOrigin ?? gpsOrigin;
+  const effectiveOrigin = customOrigin?.point ?? gpsOrigin;
   const activeCandidate: SunnyRouteCandidate | null =
     routePlan?.candidates[selectedCandidateIndex] ?? null;
 
@@ -221,15 +224,13 @@ export function SunMap() {
       } = routeSelectionRef.current;
 
       if (currentMode === 'origin' || !currentOrigin) {
-        setCustomOrigin(tappedPoint);
-        setOriginPlaceName(null);
+        setCustomOrigin({ point: tappedPoint });
         setPickMode('destination');
         if (currentDest) {
-          void requestRoutePlan(tappedPoint, currentDest);
+          void requestRoutePlan(tappedPoint, currentDest.point);
         }
       } else {
-        setDestination(tappedPoint);
-        setDestinationPlaceName(null);
+        setDestination({ point: tappedPoint });
         void requestRoutePlan(currentOrigin, tappedPoint);
       }
     });
@@ -396,7 +397,7 @@ export function SunMap() {
     routeSource?.setData(buildActiveRouteGeoJson(activeCandidate));
     cuesSource?.setData(buildSunnySideCuesGeoJson(activeCandidate));
     endpointsSource?.setData(
-      buildRouteEndpointsGeoJson(effectiveOrigin, destination),
+      buildRouteEndpointsGeoJson(effectiveOrigin, destination?.point ?? null),
     );
   }, [activeCandidate, effectiveOrigin, destination, status.ready]);
 
@@ -453,15 +454,13 @@ export function SunMap() {
     (place: SelectedPlace) => {
       const point: GeoPoint = { lat: place.lat, lon: place.lon };
       if (searchTarget === 'origin') {
-        setCustomOrigin(point);
-        setOriginPlaceName(place.name);
+        setCustomOrigin({ point, name: place.name });
         setPickMode('destination');
         if (destination) {
-          void requestRoutePlan(point, destination);
+          void requestRoutePlan(point, destination.point);
         }
       } else if (searchTarget === 'destination') {
-        setDestination(point);
-        setDestinationPlaceName(place.name);
+        setDestination({ point, name: place.name });
         if (effectiveOrigin) {
           void requestRoutePlan(effectiveOrigin, point);
         } else {
@@ -507,8 +506,8 @@ export function SunMap() {
           hasCustomOrigin={customOrigin !== null}
           hasGpsOrigin={gpsOrigin !== null}
           hasDestination={destination !== null}
-          originPlaceName={originPlaceName}
-          destinationPlaceName={destinationPlaceName}
+          originPlaceName={customOrigin?.name ?? null}
+          destinationPlaceName={destination?.name ?? null}
           onSelectPickMode={setPickMode}
           onOpenSearch={handleOpenSearch}
         />

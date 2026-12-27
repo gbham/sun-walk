@@ -25,6 +25,56 @@ export interface SelectedPlace {
   lon: number;
 }
 
+interface PlaceListItemProps {
+  name: string;
+  category: PlaceCategory;
+  lat: number;
+  lon: number;
+  distanceMeters?: number;
+  sunlitBadge?: boolean;
+  testId: string;
+  onSelect: (place: SelectedPlace) => void;
+}
+
+function PlaceListItem({
+  name,
+  category,
+  lat,
+  lon,
+  distanceMeters,
+  sunlitBadge = false,
+  testId,
+  onSelect,
+}: PlaceListItemProps) {
+  return (
+    <li>
+      <button
+        type="button"
+        className="place-search-item"
+        data-testid={testId}
+        onClick={() => onSelect({ name, lat, lon })}
+      >
+        <span className="place-search-item-main">
+          <span className="place-search-item-name">{name}</span>
+          <span className="place-search-badges">
+            <span className="place-search-badge">
+              {CATEGORY_LABELS[category]}
+            </span>
+            {sunlitBadge && (
+              <span className="place-search-sunlit-badge">Sunlit</span>
+            )}
+          </span>
+        </span>
+        {distanceMeters !== undefined && (
+          <span className="place-search-distance">
+            {formatDistanceMeters(distanceMeters)}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}
+
 interface PlaceSearchSheetProps {
   target: PickMode;
   query: string;
@@ -99,34 +149,16 @@ export function PlaceSearchSheet({
             ) : (
               <ul className="place-search-list">
                 {results.map((place) => (
-                  <li key={`${place.category}:${place.name}`}>
-                    <button
-                      type="button"
-                      className="place-search-item"
-                      data-testid="place-search-result"
-                      onClick={() =>
-                        onSelectPlace({
-                          name: place.name,
-                          lat: place.lat,
-                          lon: place.lon,
-                        })
-                      }
-                    >
-                      <span className="place-search-item-main">
-                        <span className="place-search-item-name">
-                          {place.name}
-                        </span>
-                        <span className="place-search-badge">
-                          {CATEGORY_LABELS[place.category]}
-                        </span>
-                      </span>
-                      {place.distanceMeters !== undefined && (
-                        <span className="place-search-distance">
-                          {formatDistanceMeters(place.distanceMeters)}
-                        </span>
-                      )}
-                    </button>
-                  </li>
+                  <PlaceListItem
+                    key={`${place.category}:${place.name}`}
+                    name={place.name}
+                    category={place.category}
+                    lat={place.lat}
+                    lon={place.lon}
+                    distanceMeters={place.distanceMeters}
+                    testId="place-search-result"
+                    onSelect={onSelectPlace}
+                  />
                 ))}
               </ul>
             )}
@@ -146,37 +178,17 @@ export function PlaceSearchSheet({
             ) : (
               <ul className="place-search-list">
                 {suggestions.map((suggestion) => (
-                  <li key={`${suggestion.category}:${suggestion.name}`}>
-                    <button
-                      type="button"
-                      className="place-search-item"
-                      data-testid="sunlit-suggestion-item"
-                      onClick={() =>
-                        onSelectPlace({
-                          name: suggestion.name,
-                          lat: suggestion.lat,
-                          lon: suggestion.lon,
-                        })
-                      }
-                    >
-                      <span className="place-search-item-main">
-                        <span className="place-search-item-name">
-                          {suggestion.name}
-                        </span>
-                        <span className="place-search-badges">
-                          <span className="place-search-badge">
-                            {CATEGORY_LABELS[suggestion.category]}
-                          </span>
-                          <span className="place-search-sunlit-badge">
-                            Sunlit
-                          </span>
-                        </span>
-                      </span>
-                      <span className="place-search-distance">
-                        {formatDistanceMeters(suggestion.distanceMeters)}
-                      </span>
-                    </button>
-                  </li>
+                  <PlaceListItem
+                    key={`${suggestion.category}:${suggestion.name}`}
+                    name={suggestion.name}
+                    category={suggestion.category}
+                    lat={suggestion.lat}
+                    lon={suggestion.lon}
+                    distanceMeters={suggestion.distanceMeters}
+                    sunlitBadge
+                    testId="sunlit-suggestion-item"
+                    onSelect={onSelectPlace}
+                  />
                 ))}
               </ul>
             )}

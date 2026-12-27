@@ -1,5 +1,4 @@
 import type { StreetSegmentSunState } from '../planner/walk-planner';
-export { findNearestStreetSegment } from '../planner/segment-sun';
 
 export type ObservedSunState = 'sunlit' | 'shade';
 
