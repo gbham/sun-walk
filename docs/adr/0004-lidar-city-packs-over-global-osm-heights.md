@@ -1,0 +1,3 @@
+# Ship curated LiDAR city packs rather than global OpenStreetMap building heights
+
+We launch city by city starting with Lisbon using high-density open LiDAR surface and terrain models, rather than offering worldwide coverage from OpenStreetMap building tags. OpenStreetMap lacks heights on roughly half of urban buildings and omits street trees, so a global pipeline would misclassify narrow street canyons and send walkers down shaded streets. Curated city packs restrict where users can plan walks until we ingest a city's LiDAR data, but they preserve street-level trust where narrow canyons and tree canopies matter most.

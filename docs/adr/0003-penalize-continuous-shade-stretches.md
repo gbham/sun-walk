@@ -1,0 +1,3 @@
+# Penalize continuous shade stretches super-linearly rather than summing edge shade
+
+Route search tracks how long the walker stays in unbroken shade and penalizes that duration super-linearly, rather than summing a flat per-edge shade weight across the walk. Standard additive edge weights treat ten 25-second street crossings the same as one unbroken 4-minute dark canyon, even though brief crossings feel fine while a multi-minute shaded street chills the walker. The router must carry unbroken-shade duration across consecutive segments rather than running plain edge-additive Dijkstra, which prevents the multi-minute dark canyons that the app exists to avoid.

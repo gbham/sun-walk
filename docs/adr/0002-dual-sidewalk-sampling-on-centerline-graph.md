@@ -1,0 +1,3 @@
+# Sample both sidewalks on a street-centerline graph
+
+We route on a street-centerline graph where wider segments sample sunlight at both left and right sidewalk offsets rather than on the road centerline alone or on a separate sidewalk-and-crosswalk graph. If we sample only the centerline, we falsely mark a street as shaded whenever building shadow covers the middle of the road while the far sidewalk sits in full sun. If we route on a separate sidewalk-and-crosswalk graph instead, routes break wherever OpenStreetMap lacks mapped crossings, whereas dual-sidewalk offsets on the centerline graph catch every sunny sidewalk and let the walker cross freely.

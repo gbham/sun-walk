@@ -1,0 +1,3 @@
+# Cache prebaked street horizon profiles in the browser and route client-side
+
+Each City Pack precomputes the sun-blocking horizon angles along left and right sidewalks into a compact ~4–6 MB file that the mobile web app caches locally and queries inside a Web Worker. Rather than streaming 3D building meshes or calling a backend routing server, the browser checks a 1-byte horizon lookup per street to repaint the map at 60fps and plans walks locally. Users pay a ~4–6 MB download on first open in a city, which eliminates backend routing servers and lets walkers scrub times and re-plan routes offline inside thick-walled alleys.

@@ -1,0 +1,3 @@
+# Route on 3D geometric sunlight and show city-level sky cover separately
+
+Even though the app grew out of walking on a partly cloudy day, route planning evaluates sunlight strictly from 3D building, terrain, and tree geometry rather than tracking moving cloud shadows per street. Weather satellites resolve clouds at 500m to 1km every several minutes with altitude parallax, which cannot tell which 8-meter street canyon sits under a cloud gap. We instead pair deterministic 3D shadow routing with a city-wide sky cover indicator so walkers know whether the sky is clear enough for sunlit streets to pay off.
