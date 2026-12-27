@@ -21,17 +21,34 @@ import {
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type WalkCandidate,
 } from './sunny-route';
+import {
+  planSunLoopsOnGraph,
+  SUN_LOOP_PRESET_MINUTES,
+  type CompassSector,
+  type SunLoopCandidate,
+  type SunLoopDurationMinutes,
+  type SunLoopPlan,
+  type SunLoopRequest,
+} from './sun-loop';
 
 export {
   MIN_SUNLIT_ELEVATION_DEG,
+  SUN_LOOP_PRESET_MINUTES,
+  type CompassSector,
   type StreetSegmentSunState,
-  type SunnySide,
+  type SunLoopCandidate,
+  type SunLoopDurationMinutes,
+  type SunLoopPlan,
+  type SunLoopRequest,
   type SunnyRouteCandidate,
   type SunnyRoutePlan,
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type SunnySide,
+  type WalkCandidate,
 };
 
 export interface SunMapSnapshot {
@@ -55,6 +72,7 @@ export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
   planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
+  planSunLoops(request: SunLoopRequest): SunLoopPlan;
 }
 
 export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
@@ -97,6 +115,10 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
 
     planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan {
       return planSunnyRoutesOnGraph(routingGraph, request);
+    },
+
+    planSunLoops(request: SunLoopRequest): SunLoopPlan {
+      return planSunLoopsOnGraph(routingGraph, request);
     },
   };
 }

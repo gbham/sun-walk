@@ -41,9 +41,8 @@ export interface SunnyRouteStep {
   isEndpointLeg: boolean;
 }
 
-export interface SunnyRouteCandidate {
+export interface WalkCandidate {
   id: string;
-  profile: SunnyRouteProfile;
   label: string;
   durationSeconds: number;
   distanceMeters: number;
@@ -51,6 +50,10 @@ export interface SunnyRouteCandidate {
   longestShadeStretchSeconds: number;
   sunnySideCueCount: number;
   steps: SunnyRouteStep[];
+}
+
+export interface SunnyRouteCandidate extends WalkCandidate {
+  profile: SunnyRouteProfile;
 }
 
 export interface SunnyRoutePlan {
@@ -114,7 +117,7 @@ function approxDistanceSq(a: GeoPoint, b: GeoPoint): number {
   return dLat * dLat + dLon * dLon;
 }
 
-function findNearestNode(pack: CityPack, point: GeoPoint): number {
+export function findNearestNode(pack: CityPack, point: GeoPoint): number {
   let bestNode = 0;
   let bestDistSq = Number.POSITIVE_INFINITY;
   for (let i = 0; i < pack.nodeCount; i++) {
@@ -131,11 +134,11 @@ function findNearestNode(pack: CityPack, point: GeoPoint): number {
   return bestNode;
 }
 
-interface MinuteSolarCache {
+export interface MinuteSolarCache {
   getSolar(timestampMs: number): { binIndex: number; elevationDeg: number };
 }
 
-function createMinuteSolarCache(pack: CityPack): MinuteSolarCache {
+export function createMinuteSolarCache(pack: CityPack): MinuteSolarCache {
   const cache = new Map<number, { binIndex: number; elevationDeg: number }>();
 
   return {
@@ -160,7 +163,7 @@ function createMinuteSolarCache(pack: CityPack): MinuteSolarCache {
   };
 }
 
-function isNodeInShade(
+export function isNodeInShade(
   graph: RoutingGraph,
   nodeId: number,
   timestampMs: number,
@@ -193,7 +196,7 @@ interface SearchState {
   viaSegmentId: number;
 }
 
-function shadeStretchPenalty(
+export function shadeStretchPenalty(
   shadeSeconds: number,
   shadeWeight: number,
 ): number {

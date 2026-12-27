@@ -1,5 +1,7 @@
 import type {
   CityPackInfo,
+  SunLoopPlan,
+  SunLoopRequest,
   SunMapSnapshot,
   SunnyRoutePlan,
   SunnyRouteRequest,
@@ -13,6 +15,7 @@ export interface PlannerWorkerClient {
   loadCityPack(packBuffer: ArrayBuffer): Promise<CityPackInfo>;
   evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot>;
   planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan>;
+  planSunLoops(request: SunLoopRequest): Promise<SunLoopPlan>;
   terminate(): void;
 }
 
@@ -92,6 +95,18 @@ export function createPlannerWorkerClient(): PlannerWorkerClient {
       });
       if (!response.ok || response.type !== 'sunny-routes') {
         throw new Error('Unexpected worker response for plan-sunny-routes');
+      }
+      return response.plan;
+    },
+
+    async planSunLoops(request: SunLoopRequest): Promise<SunLoopPlan> {
+      const response = await send({
+        id: nextId++,
+        type: 'plan-sun-loops',
+        request,
+      });
+      if (!response.ok || response.type !== 'sun-loops') {
+        throw new Error('Unexpected worker response for plan-sun-loops');
       }
       return response.plan;
     },

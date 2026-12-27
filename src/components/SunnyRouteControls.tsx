@@ -1,4 +1,8 @@
-import type { SunnyRouteCandidate } from '../planner/walk-planner';
+import {
+  SUN_LOOP_PRESET_MINUTES,
+  type SunLoopDurationMinutes,
+  type WalkCandidate,
+} from '../planner/walk-planner';
 
 export type PickMode = 'origin' | 'destination';
 
@@ -64,24 +68,58 @@ export function RouteModeToolbar({
   );
 }
 
+interface SunLoopPresetBarProps {
+  activeMinutes: SunLoopDurationMinutes | null;
+  onSelectPreset: (minutes: SunLoopDurationMinutes) => void;
+}
+
+export function SunLoopPresetBar({
+  activeMinutes,
+  onSelectPreset,
+}: SunLoopPresetBarProps) {
+  return (
+    <div
+      className="sun-loop-presets"
+      role="group"
+      aria-label="Sun Loop duration presets"
+    >
+      <span className="sun-loop-presets-label">Sun Loop:</span>
+      {SUN_LOOP_PRESET_MINUTES.map((minutes) => {
+        const isActive = activeMinutes === minutes;
+        return (
+          <button
+            key={minutes}
+            type="button"
+            className={`sun-loop-preset-btn ${isActive ? 'sun-loop-preset-btn--active' : ''}`}
+            data-testid={`sun-loop-preset-${minutes}`}
+            aria-pressed={isActive}
+            onClick={() => onSelectPreset(minutes)}
+          >
+            {minutes}m
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface RouteCandidatesTrayProps {
-  candidates: readonly SunnyRouteCandidate[];
+  candidates: readonly WalkCandidate[];
   selectedIndex: number;
+  ariaLabel?: string;
   onSelectCandidate: (index: number) => void;
 }
 
 export function RouteCandidatesTray({
   candidates,
   selectedIndex,
+  ariaLabel = 'Sunny Route candidates',
   onSelectCandidate,
 }: RouteCandidatesTrayProps) {
   if (candidates.length === 0) return null;
 
   return (
-    <section
-      className="route-candidates-tray"
-      aria-label="Sunny Route candidates"
-    >
+    <section className="route-candidates-tray" aria-label={ariaLabel}>
       <div className="route-candidates-list">
         {candidates.map((candidate, index) => {
           const isSelected = index === selectedIndex;

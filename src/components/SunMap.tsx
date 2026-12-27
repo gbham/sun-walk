@@ -24,9 +24,11 @@ import {
 import type {
   CityPackInfo,
   StreetSegmentSunState,
+  SunLoopDurationMinutes,
+  SunLoopPlan,
   SunMapSnapshot,
-  SunnyRouteCandidate,
   SunnyRoutePlan,
+  WalkCandidate,
 } from '../planner/walk-planner';
 import {
   createPlannerWorkerClient,
@@ -37,6 +39,7 @@ import { LocationFallbackNotice } from './LocationFallbackNotice';
 import {
   RouteCandidatesTray,
   RouteModeToolbar,
+  SunLoopPresetBar,
   type PickMode,
 } from './SunnyRouteControls';
 
@@ -97,19 +100,33 @@ export function SunMap() {
   const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
   const [destination, setDestination] = useState<GeoPoint | null>(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
-  const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
+  const [activeLoopMinutes, setActiveLoopMinutes] =
+    useState<SunLoopDurationMinutes | null>(null);
+  const [walkPlan, setWalkPlan] = useState<
+    | { kind: 'sunny-route'; plan: SunnyRoutePlan }
+    | { kind: 'sun-loop'; plan: SunLoopPlan }
+    | null
+  >(null);
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
 
   const effectiveOrigin = customOrigin ?? gpsOrigin;
-  const activeCandidate: SunnyRouteCandidate | null =
-    routePlan?.candidates[selectedCandidateIndex] ?? null;
+  const activeCandidates: readonly WalkCandidate[] =
+    walkPlan?.plan.candidates ?? [];
+  const activeCandidate: WalkCandidate | null =
+    activeCandidates[selectedCandidateIndex] ?? null;
 
   const routeSelectionRef = useRef({
     pickMode,
     effectiveOrigin,
     destination,
+    activeLoopMinutes,
   });
-  routeSelectionRef.current = { pickMode, effectiveOrigin, destination };
+  routeSelectionRef.current = {
+    pickMode,
+    effectiveOrigin,
+    destination,
+    activeLoopMinutes,
+  };
 
   const requestRoutePlan = useCallback(
     async (origin: GeoPoint, dest: GeoPoint) => {
@@ -121,7 +138,7 @@ export function SunMap() {
           destination: dest,
           departureTimestampMs: Date.now(),
         });
-        setRoutePlan(plan);
+        setWalkPlan({ kind: 'sunny-route', plan });
         setSelectedCandidateIndex(0);
       } catch (err) {
         setStatus((prev) => ({
@@ -131,6 +148,39 @@ export function SunMap() {
       }
     },
     [],
+  );
+
+  const requestSunLoopPlan = useCallback(
+    async (origin: GeoPoint, targetDurationMinutes: SunLoopDurationMinutes) => {
+      const worker = workerRef.current;
+      if (!worker || !packReadyRef.current) return;
+      try {
+        const plan = await worker.planSunLoops({
+          origin,
+          targetDurationMinutes,
+          departureTimestampMs: Date.now(),
+        });
+        setWalkPlan({ kind: 'sun-loop', plan });
+        setSelectedCandidateIndex(0);
+      } catch (err) {
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    },
+    [],
+  );
+
+  const handleSelectLoopPreset = useCallback(
+    (minutes: SunLoopDurationMinutes) => {
+      const origin =
+        effectiveOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+      setActiveLoopMinutes(minutes);
+      setDestination(null);
+      void requestSunLoopPlan(origin, minutes);
+    },
+    [effectiveOrigin, requestSunLoopPlan],
   );
 
   useEffect(() => {
@@ -205,15 +255,19 @@ export function SunMap() {
         pickMode: currentMode,
         effectiveOrigin: currentOrigin,
         destination: currentDest,
+        activeLoopMinutes: currentLoopMinutes,
       } = routeSelectionRef.current;
 
       if (currentMode === 'origin' || !currentOrigin) {
         setCustomOrigin(tappedPoint);
         setPickMode('destination');
-        if (currentDest) {
+        if (currentLoopMinutes !== null) {
+          void requestSunLoopPlan(tappedPoint, currentLoopMinutes);
+        } else if (currentDest) {
           void requestRoutePlan(tappedPoint, currentDest);
         }
       } else {
+        setActiveLoopMinutes(null);
         setDestination(tappedPoint);
         void requestRoutePlan(currentOrigin, tappedPoint);
       }
@@ -361,7 +415,7 @@ export function SunMap() {
       map.remove();
       mapRef.current = null;
     };
-  }, [requestRoutePlan]);
+  }, [requestRoutePlan, requestSunLoopPlan]);
 
   // Keep active route line, Sunny Side cues, and endpoint pins synchronized on the map
   useEffect(() => {
@@ -421,6 +475,11 @@ export function SunMap() {
           onSelectPickMode={setPickMode}
         />
 
+        <SunLoopPresetBar
+          activeMinutes={activeLoopMinutes}
+          onSelectPreset={handleSelectLoopPreset}
+        />
+
         {status.ready && (
           <span className="sr-only" data-testid="sun-map-ready">
             Map ready
@@ -447,8 +506,13 @@ export function SunMap() {
       />
 
       <RouteCandidatesTray
-        candidates={routePlan?.candidates ?? []}
+        candidates={activeCandidates}
         selectedIndex={selectedCandidateIndex}
+        ariaLabel={
+          walkPlan?.kind === 'sun-loop'
+            ? 'Sun Loop candidates'
+            : 'Sunny Route candidates'
+        }
         onSelectCandidate={setSelectedCandidateIndex}
       />
 
