@@ -1,5 +1,6 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl';
 import type { GeoPoint, StreetSegmentGeometry } from '../city-pack/format';
+import type { BasemapAsset } from '../city-pack/manifest';
 import { hasSunnySideCue } from '../planner/segment-sun';
 import type {
   StreetSegmentSunState,
@@ -209,15 +210,120 @@ export function buildRouteEndpointsGeoJson(
 }
 
 export function createMutedBasemapStyle(
-  buildingsGeoJsonUrl: string,
+  basemap: string | BasemapAsset,
 ): StyleSpecification {
+  const asset: BasemapAsset =
+    typeof basemap === 'string'
+      ? { kind: 'geojson-buildings', url: basemap }
+      : basemap;
+
+  const baseSources: Record<string, SourceSpecification> =
+    asset.kind === 'pmtiles'
+      ? {
+          protomaps: {
+            type: 'vector',
+            url: `pmtiles://${asset.url}`,
+          },
+        }
+      : {
+          buildings: {
+            type: 'geojson',
+            data: asset.url,
+          },
+        };
+
+  const baseLayers: LayerSpecification[] =
+    asset.kind === 'pmtiles'
+      ? [
+          {
+            id: 'basemap-background',
+            type: 'background',
+            paint: {
+              'background-color': '#f2f0ec',
+            },
+          },
+          {
+            id: 'protomaps-water',
+            type: 'fill',
+            source: 'protomaps',
+            'source-layer': 'water',
+            paint: {
+              'fill-color': '#dde5eb',
+            },
+          },
+          {
+            id: 'protomaps-parks',
+            type: 'fill',
+            source: 'protomaps',
+            'source-layer': 'landuse',
+            paint: {
+              'fill-color': '#e6ebe2',
+              'fill-opacity': 0.7,
+            },
+          },
+          {
+            id: 'protomaps-roads',
+            type: 'line',
+            source: 'protomaps',
+            'source-layer': 'roads',
+            paint: {
+              'line-color': '#e7e3dc',
+              'line-width': 1.5,
+            },
+          },
+          {
+            id: 'protomaps-buildings-fill',
+            type: 'fill',
+            source: 'protomaps',
+            'source-layer': 'buildings',
+            paint: {
+              'fill-color': '#e2dfd9',
+              'fill-opacity': 1,
+            },
+          },
+          {
+            id: 'protomaps-buildings-outline',
+            type: 'line',
+            source: 'protomaps',
+            'source-layer': 'buildings',
+            paint: {
+              'line-color': '#d4d0c7',
+              'line-width': 1,
+            },
+          },
+        ]
+      : [
+          {
+            id: 'basemap-background',
+            type: 'background',
+            paint: {
+              'background-color': '#f2f0ec',
+            },
+          },
+          {
+            id: 'buildings-fill',
+            type: 'fill',
+            source: 'buildings',
+            paint: {
+              'fill-color': '#e2dfd9',
+              'fill-opacity': 1,
+            },
+          },
+          {
+            id: 'buildings-outline',
+            type: 'line',
+            source: 'buildings',
+            paint: {
+              'line-color': '#d4d0c7',
+              'line-width': 1,
+            },
+          },
+        ];
+
   return {
     version: 8,
     sources: {
-      buildings: {
-        type: 'geojson',
-        data: buildingsGeoJsonUrl,
-      },
+      ...baseSources,
       [STREET_SEGMENTS_SOURCE_ID]: {
         type: 'geojson',
         data: {
@@ -248,31 +354,7 @@ export function createMutedBasemapStyle(
       },
     },
     layers: [
-      {
-        id: 'basemap-background',
-        type: 'background',
-        paint: {
-          'background-color': '#f2f0ec',
-        },
-      },
-      {
-        id: 'buildings-fill',
-        type: 'fill',
-        source: 'buildings',
-        paint: {
-          'fill-color': '#e2dfd9',
-          'fill-opacity': 1,
-        },
-      },
-      {
-        id: 'buildings-outline',
-        type: 'line',
-        source: 'buildings',
-        paint: {
-          'line-color': '#d4d0c7',
-          'line-width': 1,
-        },
-      },
+      ...baseLayers,
       {
         id: 'street-segments-casing',
         type: 'line',

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "city": "lisbon",
+  "municipality": "Concelho de Lisboa",
+  "version": "dev-fixture",
+  "attribution": {
+    "lidar": "Direção-Geral do Território (CC BY 4.0)",
+    "osm": "© OpenStreetMap contributors",
+    "basemap": "Protomaps · © OpenStreetMap contributors"
+  },
+  "pack": {
+    "url": "/fixtures/lisbon-baixa.swpk",
+    "formatVersion": 2,
+    "budgetMaxBytes": 6291456
+  },
+  "basemap": {
+    "pmtilesUrl": null,
+    "budgetMaxBytes": 15728640,
+    "fallbackBuildingsUrl": "/fixtures/lisbon-baixa-buildings.geojson"
+  }
+}

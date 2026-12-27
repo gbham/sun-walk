@@ -1,0 +1,207 @@
+{
+  "city": "lisbon",
+  "municipality": "Concelho de Lisboa",
+  "description": "20 timestamped, geotagged Lisbon street photo observations covering narrow canyons, dual-sidewalk avenues, tree-lined avenues (ADR 0006), hillside stairs, and low-sun cutoff.",
+  "observations": [
+    {
+      "id": "lisbon-photo-01",
+      "location_name": "Avenida da Liberdade (west sidewalk, spring morning)",
+      "lat": 38.71145,
+      "lon": -9.137178,
+      "timestamp_utc": "2025-03-20T09:00:00Z",
+      "sidewalk": "left",
+      "expected_state": "sunlit",
+      "notes": "Morning sun from ESE; street trees ignored per ADR 0006"
+    },
+    {
+      "id": "lisbon-photo-02",
+      "location_name": "Avenida da Liberdade (east sidewalk, spring morning)",
+      "lat": 38.71145,
+      "lon": -9.137178,
+      "timestamp_utc": "2025-03-20T09:00:00Z",
+      "sidewalk": "right",
+      "expected_state": "sunlit",
+      "notes": "East sidewalk clears distant buildings; vegetation excluded per ADR 0006"
+    },
+    {
+      "id": "lisbon-photo-03",
+      "location_name": "Avenida da Liberdade (midday equinox)",
+      "lat": 38.71145,
+      "lon": -9.137178,
+      "timestamp_utc": "2025-03-20T12:40:00Z",
+      "sidewalk": "center",
+      "expected_state": "sunlit",
+      "notes": "High south sun illuminates the full avenue"
+    },
+    {
+      "id": "lisbon-photo-04",
+      "location_name": "Avenida da Liberdade (spring afternoon)",
+      "lat": 38.71145,
+      "lon": -9.137178,
+      "timestamp_utc": "2025-03-20T15:30:00Z",
+      "sidewalk": "left",
+      "expected_state": "sunlit",
+      "notes": "Open western sky keeps avenue sunlit in afternoon"
+    },
+    {
+      "id": "lisbon-photo-05",
+      "location_name": "Avenida da Liberdade (sunset below 3 deg cutoff)",
+      "lat": 38.71145,
+      "lon": -9.137178,
+      "timestamp_utc": "2025-03-20T18:35:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "Solar elevation drops below 3 deg minimum sunlit threshold"
+    },
+    {
+      "id": "lisbon-photo-06",
+      "location_name": "Baixa Wide Avenue (west sidewalk, spring morning)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T09:00:00Z",
+      "sidewalk": "left",
+      "expected_state": "sunlit",
+      "notes": "Left (west) sidewalk sits in direct morning sun across from east facade"
+    },
+    {
+      "id": "lisbon-photo-07",
+      "location_name": "Baixa Wide Avenue (east sidewalk, spring morning)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T09:00:00Z",
+      "sidewalk": "right",
+      "expected_state": "shade",
+      "notes": "Right (east) sidewalk sits in Shade immediately beneath east building wall"
+    },
+    {
+      "id": "lisbon-photo-08",
+      "location_name": "Baixa Wide Avenue (west sidewalk, late morning)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T09:45:00Z",
+      "sidewalk": "left",
+      "expected_state": "sunlit",
+      "notes": "West sidewalk remains Sunlit as sun climbs in ESE"
+    },
+    {
+      "id": "lisbon-photo-09",
+      "location_name": "Baixa Wide Avenue (east sidewalk, late morning)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T09:45:00Z",
+      "sidewalk": "right",
+      "expected_state": "shade",
+      "notes": "East sidewalk still shaded by ~42 deg east roofline"
+    },
+    {
+      "id": "lisbon-photo-10",
+      "location_name": "Baixa Wide Avenue (midday, both sidewalks)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T12:40:00Z",
+      "sidewalk": "right",
+      "expected_state": "sunlit",
+      "notes": "Solar noon clears east buildings so both sidewalks are Sunlit"
+    },
+    {
+      "id": "lisbon-photo-11",
+      "location_name": "Baixa Wide Avenue (afternoon, west sidewalk)",
+      "lat": 38.71145,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T15:30:00Z",
+      "sidewalk": "left",
+      "expected_state": "sunlit",
+      "notes": "Afternoon sun from WSW illuminates west sidewalk"
+    },
+    {
+      "id": "lisbon-photo-12",
+      "location_name": "Baixa Narrow Canyon (spring morning)",
+      "lat": 38.71145,
+      "lon": -9.136026,
+      "timestamp_utc": "2025-03-20T09:30:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "76 deg east canyon wall blocks morning sun completely"
+    },
+    {
+      "id": "lisbon-photo-13",
+      "location_name": "Baixa Narrow Canyon (late morning)",
+      "lat": 38.71145,
+      "lon": -9.136026,
+      "timestamp_utc": "2025-03-20T10:30:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "Still blocked by tall SE canyon wall"
+    },
+    {
+      "id": "lisbon-photo-14",
+      "location_name": "Baixa Narrow Canyon (solar noon corridor)",
+      "lat": 38.71145,
+      "lon": -9.136026,
+      "timestamp_utc": "2025-03-20T12:45:00Z",
+      "sidewalk": "center",
+      "expected_state": "sunlit",
+      "notes": "Sun aligns directly down the N-S street canyon at solar noon"
+    },
+    {
+      "id": "lisbon-photo-15",
+      "location_name": "Baixa Narrow Canyon (mid-afternoon)",
+      "lat": 38.71145,
+      "lon": -9.136026,
+      "timestamp_utc": "2025-03-20T15:00:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "73+ deg west canyon wall casts deep afternoon Shade"
+    },
+    {
+      "id": "lisbon-photo-16",
+      "location_name": "Baixa Narrow Canyon (summer late afternoon)",
+      "lat": 38.71145,
+      "lon": -9.136026,
+      "timestamp_utc": "2025-06-21T16:30:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "Even in summer, west canyon wall shades the street by late afternoon"
+    },
+    {
+      "id": "lisbon-photo-17",
+      "location_name": "Miradouro de Santa Luzia Stairs (spring morning)",
+      "lat": 38.712132,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-03-20T09:15:00Z",
+      "sidewalk": "center",
+      "expected_state": "sunlit",
+      "notes": "Elevated hillside stairs sit above lower Baixa roofs"
+    },
+    {
+      "id": "lisbon-photo-18",
+      "location_name": "Miradouro de Santa Luzia Stairs (winter midday)",
+      "lat": 38.712132,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-12-21T12:35:00Z",
+      "sidewalk": "center",
+      "expected_state": "sunlit",
+      "notes": "Clear southern exposure stays Sunlit at ~28 deg winter solstice noon"
+    },
+    {
+      "id": "lisbon-photo-19",
+      "location_name": "Miradouro de Santa Luzia Stairs (winter afternoon)",
+      "lat": 38.712132,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-12-21T15:30:00Z",
+      "sidewalk": "center",
+      "expected_state": "sunlit",
+      "notes": "Open western horizon stays Sunlit until late afternoon"
+    },
+    {
+      "id": "lisbon-photo-20",
+      "location_name": "Miradouro de Santa Luzia Stairs (winter dusk below 3 deg)",
+      "lat": 38.712132,
+      "lon": -9.136671,
+      "timestamp_utc": "2025-12-21T17:15:00Z",
+      "sidewalk": "center",
+      "expected_state": "shade",
+      "notes": "Low winter sun below 3 deg cutoff renders stairs in Shade"
+    }
+  ]
+}
