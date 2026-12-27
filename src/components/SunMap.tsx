@@ -2,12 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GeoPoint } from '../city-pack/format';
+import {
+  DEFAULT_ATTRIBUTION,
+  fetchCityPackBuffer,
+  resolveCityPackAssets,
+  type CityPackAttribution,
+} from '../city-pack/manifest';
 import { findNearestStreetSegment } from '../debug/field-debug';
 import {
   isWithinLisbonBounds,
   LISBON_CENTER,
   type LocationFallbackReason,
 } from '../location/lisbon-location';
+import { ensurePmtilesProtocolRegistered } from '../map/pmtiles-protocol';
 import {
   ACTIVE_ROUTE_SOURCE_ID,
   ACTIVE_STREET_SEGMENT_LAYER_ID,
@@ -43,8 +50,6 @@ import {
   type PickMode,
 } from './SunnyRouteControls';
 
-const FIXTURE_PACK_URL = '/fixtures/lisbon-baixa.swpk';
-const FIXTURE_BUILDINGS_URL = '/fixtures/lisbon-baixa-buildings.geojson';
 const INITIAL_MAP_CENTER: [number, number] = [
   LISBON_CENTER.lon,
   LISBON_CENTER.lat,
@@ -83,6 +88,8 @@ export function SunMap() {
     useState<LocationFallbackReason | null>(null);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [activeSegmentId, setActiveSegmentId] = useState<number | null>(null);
+  const [attribution, setAttribution] =
+    useState<CityPackAttribution>(DEFAULT_ATTRIBUTION);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -198,90 +205,80 @@ export function SunMap() {
     const workerClient = createPlannerWorkerClient();
     workerRef.current = workerClient;
     let refreshTimer: number | null = null;
+    let map: maplibregl.Map | null = null;
 
-    const map = new maplibregl.Map({
-      container,
-      style: createMutedBasemapStyle(FIXTURE_BUILDINGS_URL),
-      center: INITIAL_MAP_CENTER,
-      zoom: DEFAULT_MAP_ZOOM,
-      pitch: 0,
-      maxPitch: 0,
-      pitchWithRotate: false,
-      attributionControl: false,
-      canvasContextAttributes: {
-        preserveDrawingBuffer: true,
-      },
-    });
-    mapRef.current = map;
-
-    const mapLoaded = new Promise<void>((resolve) => {
-      if (map.isStyleLoaded()) {
-        resolve();
-      } else {
-        map.once('load', () => resolve());
-      }
-    });
-
-    map.on('dragstart', () => {
-      userMovedMapRef.current = true;
-    });
-    map.on('zoomstart', (event) => {
-      if (event.originalEvent) {
+    function attachMapListeners(instance: maplibregl.Map) {
+      instance.on('dragstart', () => {
         userMovedMapRef.current = true;
-      }
-    });
-
-    map.on('click', (event) => {
-      const tappedPoint: GeoPoint = {
-        lat: event.lngLat.lat,
-        lon: event.lngLat.lng,
-      };
-      const packInfo = packInfoRef.current;
-      if (packInfo) {
-        const hitBox: [[number, number], [number, number]] = [
-          [event.point.x - TAP_HIT_RADIUS_PX, event.point.y - TAP_HIT_RADIUS_PX],
-          [event.point.x + TAP_HIT_RADIUS_PX, event.point.y + TAP_HIT_RADIUS_PX],
-        ];
-        const features = map.queryRenderedFeatures(hitBox, {
-          layers: [STREET_SEGMENTS_LAYER_ID],
-        });
-
-        const hitSegmentId = features[0]?.properties?.segmentId;
-        const nextSegmentId =
-          typeof hitSegmentId === 'number'
-            ? hitSegmentId
-            : findNearestStreetSegment(tappedPoint, packInfo.segments);
-
-        if (nextSegmentId !== null) {
-          userSelectedSegmentRef.current = true;
-          setActiveSegmentId(nextSegmentId);
+      });
+      instance.on('zoomstart', (event) => {
+        if (event.originalEvent) {
+          userMovedMapRef.current = true;
         }
-      }
+      });
 
-      const {
-        pickMode: currentMode,
-        effectiveOrigin: currentOrigin,
-        destination: currentDest,
-        activeLoopMinutes: currentLoopMinutes,
-      } = routeSelectionRef.current;
+      instance.on('click', (event) => {
+        const tappedPoint: GeoPoint = {
+          lat: event.lngLat.lat,
+          lon: event.lngLat.lng,
+        };
+        const packInfo = packInfoRef.current;
+        if (packInfo) {
+          const hitBox: [[number, number], [number, number]] = [
+            [
+              event.point.x - TAP_HIT_RADIUS_PX,
+              event.point.y - TAP_HIT_RADIUS_PX,
+            ],
+            [
+              event.point.x + TAP_HIT_RADIUS_PX,
+              event.point.y + TAP_HIT_RADIUS_PX,
+            ],
+          ];
+          const features = instance.queryRenderedFeatures(hitBox, {
+            layers: [STREET_SEGMENTS_LAYER_ID],
+          });
 
-      if (currentMode === 'origin' || !currentOrigin) {
-        setCustomOrigin(tappedPoint);
-        setPickMode('destination');
-        if (currentLoopMinutes !== null) {
-          void requestSunLoopPlan(tappedPoint, currentLoopMinutes);
-        } else if (currentDest) {
-          void requestRoutePlan(tappedPoint, currentDest);
+          const hitSegmentId = features[0]?.properties?.segmentId;
+          const nextSegmentId =
+            typeof hitSegmentId === 'number'
+              ? hitSegmentId
+              : findNearestStreetSegment(tappedPoint, packInfo.segments);
+
+          if (nextSegmentId !== null) {
+            userSelectedSegmentRef.current = true;
+            setActiveSegmentId(nextSegmentId);
+          }
         }
-      } else {
-        setActiveLoopMinutes(null);
-        setDestination(tappedPoint);
-        void requestRoutePlan(currentOrigin, tappedPoint);
-      }
-    });
 
-    function paintSnapshot(packInfo: CityPackInfo, snapshot: SunMapSnapshot) {
-      const source = map.getSource(STREET_SEGMENTS_SOURCE_ID) as
+        const {
+          pickMode: currentMode,
+          effectiveOrigin: currentOrigin,
+          destination: currentDest,
+          activeLoopMinutes: currentLoopMinutes,
+        } = routeSelectionRef.current;
+
+        if (currentMode === 'origin' || !currentOrigin) {
+          setCustomOrigin(tappedPoint);
+          setPickMode('destination');
+          if (currentLoopMinutes !== null) {
+            void requestSunLoopPlan(tappedPoint, currentLoopMinutes);
+          } else if (currentDest) {
+            void requestRoutePlan(tappedPoint, currentDest);
+          }
+        } else {
+          setActiveLoopMinutes(null);
+          setDestination(tappedPoint);
+          void requestRoutePlan(currentOrigin, tappedPoint);
+        }
+      });
+    }
+
+    function paintSnapshot(
+      instance: maplibregl.Map,
+      packInfo: CityPackInfo,
+      snapshot: SunMapSnapshot,
+    ) {
+      const source = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
         | GeoJSONSource
         | undefined;
       if (!source) return;
@@ -296,7 +293,7 @@ export function SunMap() {
         if (seg.sunlit) sunlitCount++;
       }
 
-      map.once('idle', () => {
+      instance.once('idle', () => {
         if (cancelled) return;
         setStatus({
           ready: true,
@@ -313,7 +310,10 @@ export function SunMap() {
       setNoticeDismissed(false);
     }
 
-    function requestUserLocation(packInfo: CityPackInfo) {
+    function requestUserLocation(
+      instance: maplibregl.Map,
+      packInfo: CityPackInfo,
+    ) {
       if (!('geolocation' in navigator)) {
         applyFallback('unavailable');
         return;
@@ -332,7 +332,7 @@ export function SunMap() {
             setGpsOrigin(coords);
             setFallbackReason(null);
             if (!userMovedMapRef.current) {
-              map.jumpTo({
+              instance.jumpTo({
                 center: [coords.lon, coords.lat],
                 zoom: DEFAULT_MAP_ZOOM,
               });
@@ -364,13 +364,42 @@ export function SunMap() {
 
     async function bootstrap() {
       try {
-        const response = await fetch(FIXTURE_PACK_URL);
-        if (!response.ok) {
-          throw new Error(
-            `Failed to load City Pack (${response.status} ${response.statusText})`,
-          );
+        const assets = await resolveCityPackAssets();
+        if (cancelled) return;
+        setAttribution(assets.attribution);
+
+        if (assets.basemap.kind === 'pmtiles') {
+          ensurePmtilesProtocolRegistered();
         }
-        const packBuffer = await response.arrayBuffer();
+
+        const instance = new maplibregl.Map({
+          container: container!,
+          style: createMutedBasemapStyle(assets.basemap),
+          center: INITIAL_MAP_CENTER,
+          zoom: DEFAULT_MAP_ZOOM,
+          pitch: 0,
+          maxPitch: 0,
+          pitchWithRotate: false,
+          attributionControl: false,
+          canvasContextAttributes: {
+            preserveDrawingBuffer: true,
+          },
+        });
+        map = instance;
+        mapRef.current = instance;
+        attachMapListeners(instance);
+
+        const mapLoaded = new Promise<void>((resolve) => {
+          if (instance.isStyleLoaded()) {
+            resolve();
+          } else {
+            instance.once('load', () => resolve());
+          }
+        });
+
+        const packBuffer = await fetchCityPackBuffer(assets);
+        if (cancelled) return;
+
         const [packInfo] = await Promise.all([
           workerClient.loadCityPack(packBuffer),
           mapLoaded,
@@ -379,7 +408,7 @@ export function SunMap() {
         packReadyRef.current = true;
 
         packInfoRef.current = packInfo;
-        map.jumpTo({
+        instance.jumpTo({
           center: [packInfo.center.lon, packInfo.center.lat],
           zoom: DEFAULT_MAP_ZOOM,
         });
@@ -387,12 +416,12 @@ export function SunMap() {
           findNearestStreetSegment(packInfo.center, packInfo.segments),
         );
 
-        requestUserLocation(packInfo);
+        requestUserLocation(instance, packInfo);
 
         const evaluateCurrentMinute = async () => {
           const snapshot = await workerClient.evaluateSunMap(Date.now());
           if (cancelled) return;
-          paintSnapshot(packInfo, snapshot);
+          paintSnapshot(instance, packInfo, snapshot);
         };
 
         await evaluateCurrentMinute();
@@ -419,8 +448,7 @@ export function SunMap() {
       }
       workerClient.terminate();
       workerRef.current = null;
-      map.remove();
-      mapRef.current = null;
+      map?.remove();
     };
   }, [requestRoutePlan, requestSunLoopPlan]);
 
@@ -524,9 +552,9 @@ export function SunMap() {
       />
 
       <footer className="sun-map-footer">
-        <span>Direção-Geral do Território (CC BY 4.0)</span>
+        <span>{attribution.lidar}</span>
         <span aria-hidden="true"> · </span>
-        <span>© OpenStreetMap contributors</span>
+        <span>{attribution.osm}</span>
       </footer>
     </div>
   );

@@ -324,4 +324,44 @@ test.describe('PWA UI seam', () => {
     expect(clipboardText).not.toContain(USER_LAT.toFixed(3));
     expect(clipboardText).not.toContain(USER_LON.toFixed(3));
   });
+
+  test('loads versioned pack via manifest and falls back to GeoJSON when PMTiles basemap is absent', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date(LISBON_MIDDAY_ISO) });
+
+    await page.route('**/city-pack-manifest.json', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          schemaVersion: 1,
+          city: 'lisbon',
+          municipality: 'Concelho de Lisboa',
+          version: '2025.03',
+          attribution: {
+            lidar: 'Direção-Geral do Território (CC BY 4.0)',
+            osm: '© OpenStreetMap contributors',
+          },
+          pack: {
+            url: '/fixtures/lisbon-baixa.swpk',
+          },
+          basemap: {
+            pmtilesUrl: '/assets/basemaps/lisbon-muted-missing.pmtiles',
+            fallbackBuildingsUrl: '/fixtures/lisbon-baixa-buildings.geojson',
+          },
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('sun-map-ready')).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await expectLisbonStreetSegmentsRendered(page);
+    const footer = page.locator('footer');
+    await expect(footer).toContainText('Direção-Geral do Território (CC BY 4.0)');
+    await expect(footer).toContainText('© OpenStreetMap contributors');
+  });
 });
