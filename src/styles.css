@@ -58,8 +58,7 @@ body,
   flex-wrap: wrap;
 }
 
-.route-mode-btn,
-.route-clear-btn {
+.route-mode-btn {
   appearance: none;
   border: 1px solid #cbd5e1;
   background: #f8fafc;
@@ -75,11 +74,6 @@ body,
   background: #0f172a;
   border-color: #0f172a;
   color: #ffffff;
-}
-
-.route-clear-btn {
-  margin-left: auto;
-  color: #475569;
 }
 
 .route-candidates-tray {
@@ -151,12 +145,6 @@ body,
 
 .route-card-shade {
   color: #475569;
-}
-
-.route-card-cues {
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: #0369a1;
 }
 
 .sun-map-title {

@@ -1,5 +1,6 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import type { GeoPoint, StreetSegmentGeometry } from '../city-pack/format';
+import { hasSunnySideCue } from '../planner/segment-sun';
 import type {
   StreetSegmentSunState,
   SunnyRouteCandidate,
@@ -44,7 +45,6 @@ export interface ActiveRouteFeatureCollection {
       segmentId: number;
       sunlit: boolean;
       sunnySide: StreetSegmentSunState['sunnySide'];
-      isEndpointLeg: boolean;
     };
     geometry: {
       type: 'LineString';
@@ -134,7 +134,6 @@ export function buildActiveRouteGeoJson(
         segmentId: step.segmentId,
         sunlit: step.sunlit,
         sunnySide: step.sunnySide,
-        isEndpointLeg: step.isEndpointLeg,
       },
       geometry: {
         type: 'LineString',
@@ -156,10 +155,7 @@ export function buildSunnySideCuesGeoJson(
 
   const features: SunnySideCuesFeatureCollection['features'] = [];
   for (const step of candidate.steps) {
-    if (
-      step.hasDualSidewalks &&
-      (step.sunnySide === 'left' || step.sunnySide === 'right')
-    ) {
+    if (hasSunnySideCue(step.hasDualSidewalks, step.sunnySide)) {
       features.push({
         type: 'Feature',
         id: step.segmentId,

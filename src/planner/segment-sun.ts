@@ -10,6 +10,13 @@ export interface StreetSegmentSunState {
   sunnySide: SunnySide;
 }
 
+export function hasSunnySideCue(
+  hasDualSidewalks: boolean,
+  sunnySide: SunnySide,
+): sunnySide is 'left' | 'right' {
+  return hasDualSidewalks && (sunnySide === 'left' || sunnySide === 'right');
+}
+
 export function azimuthToBin(azimuthDeg: number, azimuthBins: number): number {
   const normalized = ((azimuthDeg % 360) + 360) % 360;
   return Math.floor((normalized / 360) * azimuthBins) % azimuthBins;

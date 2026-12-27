@@ -7,8 +7,59 @@ const USER_LON = -9.138719;
 // Lisbon equinox midday (~12:30 UTC, solar elevation ~51 deg, azimuth ~180 deg)
 const LISBON_MIDDAY_ISO = '2025-03-20T12:30:00Z';
 
+async function sampleRouteCanvas(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      'canvas.maplibregl-canvas',
+    );
+    if (!canvas) {
+      throw new Error('MapLibre canvas not found');
+    }
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = canvas.width;
+    offscreen.height = canvas.height;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not create 2D context for canvas inspection');
+    }
+
+    ctx.drawImage(canvas, 0, 0);
+    const { data } = ctx.getImageData(0, 0, offscreen.width, offscreen.height);
+
+    let routeCasingPixels = 0;
+    let sunnySideCuePixels = 0;
+    let routePixelSignature = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+      if (a < 200) continue;
+
+      // Dark navy route casing (#0f172a)
+      if (r < 35 && g < 45 && b < 70) {
+        routeCasingPixels++;
+        routePixelSignature = (routePixelSignature + ((i >> 2) % 997)) % 1_000_000_007;
+      }
+
+      // Pale yellow Sunny Side cue (#fef08a)
+      if (r > 235 && g > 220 && b > 100 && b < 175) {
+        sunnySideCuePixels++;
+      }
+    }
+
+    return {
+      routeCasingPixels,
+      sunnySideCuePixels,
+      routePixelSignature,
+    };
+  });
+}
+
 test.describe('PWA UI seam — Sunny Route planning', () => {
-  test('plans 2-3 Sunny Route candidates from live GPS origin on map tap, shows card metrics, switches active route and Sunny Side cues, and leaks zero GPS', async ({
+  test('plans 2-3 Sunny Route candidates from live GPS origin on map tap, shows card metrics, switches active route and Sunny Side cues on the canvas, and leaks zero GPS', async ({
     context,
     page,
   }) => {
@@ -35,7 +86,7 @@ test.describe('PWA UI seam — Sunny Route planning', () => {
       timeout: 15_000,
     });
 
-    // Origin should default to Live GPS
+    // Origin defaults to Live GPS
     await expect(page.getByTestId('origin-mode-button')).toContainText(
       'Live GPS',
     );
@@ -62,31 +113,30 @@ test.describe('PWA UI seam — Sunny Route planning', () => {
       expect(cardText).toMatch(/Shade Stretch/i);
     }
 
-    // First card is selected initially
+    // First card is selected initially and paints an active route line on the map canvas
     await expect(cards.nth(0)).toHaveAttribute('aria-pressed', 'true');
-    const activeRouteMeta = page.getByTestId('active-route-map-state');
-    const firstSegments = await activeRouteMeta.getAttribute(
-      'data-route-segments',
-    );
-    expect(firstSegments).toBeTruthy();
+    await expect
+      .poll(async () => (await sampleRouteCanvas(page)).routeCasingPixels)
+      .toBeGreaterThan(100);
+    const firstCanvas = await sampleRouteCanvas(page);
 
-    // Tapping the last card switches the active route line and Sunny Side cues
+    // Tapping the last card switches the active route line and Sunny Side cues on the canvas
     const lastIdx = count - 1;
     await cards.nth(lastIdx).click();
     await expect(cards.nth(lastIdx)).toHaveAttribute('aria-pressed', 'true');
     await expect(cards.nth(0)).toHaveAttribute('aria-pressed', 'false');
 
-    const secondSegments = await activeRouteMeta.getAttribute(
-      'data-route-segments',
-    );
-    expect(secondSegments).toBeTruthy();
-    expect(secondSegments).not.toBe(firstSegments);
-
-    // Verify Sunny Side cues attribute is present on the map state
-    const sunnySideCues = await activeRouteMeta.getAttribute(
-      'data-sunny-side-cues',
-    );
-    expect(sunnySideCues).not.toBeNull();
+    await expect
+      .poll(async () => {
+        const nextCanvas = await sampleRouteCanvas(page);
+        return (
+          nextCanvas.routePixelSignature !== firstCanvas.routePixelSignature &&
+          (nextCanvas.sunnySideCuePixels > 0 ||
+            firstCanvas.sunnySideCuePixels > 0) &&
+          nextCanvas.sunnySideCuePixels !== firstCanvas.sunnySideCuePixels
+        );
+      })
+      .toBe(true);
 
     // Assert zero outbound requests carry the user's GPS coordinates
     const forbiddenSubstrings = [

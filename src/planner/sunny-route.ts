@@ -5,14 +5,16 @@ import type {
 } from '../city-pack/format';
 import { computeSolarPosition } from './solar';
 import {
-  evaluateSegmentAtSolar,
   azimuthToBin,
+  evaluateSegmentAtSolar,
+  hasSunnySideCue,
   type SunnySide,
 } from './segment-sun';
 
 export const WALKING_SPEED_KMH = 4.5;
 export const WALKING_SPEED_MPS = WALKING_SPEED_KMH / 3.6; // 1.25 m/s
 export const CROSSING_FORGIVENESS_SECONDS = 30;
+const ENDPOINT_LEG_PENALTY_FACTOR = 1.5;
 
 export type SunnyRouteProfile = 'balanced' | 'sunnier' | 'max-sun';
 
@@ -60,7 +62,7 @@ export interface SunnyRoutePlan {
   candidates: SunnyRouteCandidate[];
 }
 
-interface AdjacencyEdge {
+interface AdjacentSegment {
   segmentId: number;
   toNode: number;
   lengthMeters: number;
@@ -70,14 +72,14 @@ interface AdjacencyEdge {
 export interface RoutingGraph {
   pack: CityPack;
   segments: readonly StreetSegmentGeometry[];
-  adjacency: AdjacencyEdge[][];
+  adjacency: AdjacentSegment[][];
 }
 
 export function buildRoutingGraph(
   pack: CityPack,
   segments: readonly StreetSegmentGeometry[],
 ): RoutingGraph {
-  const adjacency: AdjacencyEdge[][] = Array.from(
+  const adjacency: AdjacentSegment[][] = Array.from(
     { length: pack.nodeCount },
     () => [],
   );
@@ -158,11 +160,35 @@ function createMinuteSolarCache(pack: CityPack): MinuteSolarCache {
   };
 }
 
+function isNodeInShade(
+  graph: RoutingGraph,
+  nodeId: number,
+  timestampMs: number,
+  solarCache: MinuteSolarCache,
+): boolean {
+  const incident = graph.adjacency[nodeId];
+  if (incident.length === 0) return false;
+  const solar = solarCache.getSolar(timestampMs);
+  for (const segment of incident) {
+    const sunState = evaluateSegmentAtSolar(
+      graph.pack,
+      segment.segmentId,
+      solar.binIndex,
+      solar.elevationDeg,
+    );
+    if (sunState.sunlit) {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface SearchState {
   node: number;
   cost: number;
   elapsedSeconds: number;
   continuousShadeSeconds: number;
+  hasReachedSun: boolean;
   parent: SearchState | null;
   viaSegmentId: number;
 }
@@ -208,11 +234,19 @@ function searchRoute(
   );
   const queue: SearchState[] = [];
 
+  const originInShade = isNodeInShade(
+    graph,
+    originNode,
+    departureTimestampMs,
+    solarCache,
+  );
+
   const startState: SearchState = {
     node: originNode,
     cost: 0,
     elapsedSeconds: 0,
     continuousShadeSeconds: 0,
+    hasReachedSun: !originInShade,
     parent: null,
     viaSegmentId: -1,
   };
@@ -227,39 +261,57 @@ function searchRoute(
       return current;
     }
 
-    for (const edge of adjacency[current.node]) {
+    for (const segment of adjacency[current.node]) {
       // Avoid immediate U-turn onto the same Street Segment
-      if (edge.segmentId === current.viaSegmentId) continue;
+      if (segment.segmentId === current.viaSegmentId) continue;
 
       const arrivalMs = departureTimestampMs + current.elapsedSeconds * 1000;
       const solar = solarCache.getSolar(arrivalMs);
       const sunState = evaluateSegmentAtSolar(
         pack,
-        edge.segmentId,
+        segment.segmentId,
         solar.binIndex,
         solar.elevationDeg,
       );
 
-      const nextElapsed = current.elapsedSeconds + edge.durationSeconds;
+      const nextElapsed = current.elapsedSeconds + segment.durationSeconds;
+      const nextHasReachedSun = current.hasReachedSun || sunState.sunlit;
       const nextShade = sunState.sunlit
         ? 0
-        : current.continuousShadeSeconds + edge.durationSeconds;
+        : current.continuousShadeSeconds + segment.durationSeconds;
 
-      const shadeDelta = sunState.sunlit
-        ? 0
-        : shadeStretchPenalty(nextShade, shadeWeight) -
+      let shadeDelta = 0;
+      if (!sunState.sunlit) {
+        const enteringShadedDestination =
+          segment.toNode === destinationNode &&
+          isNodeInShade(graph, destinationNode, arrivalMs, solarCache);
+        const isEndpointShade =
+          !current.hasReachedSun || enteringShadedDestination;
+
+        shadeDelta =
+          shadeStretchPenalty(nextShade, shadeWeight) -
           shadeStretchPenalty(current.continuousShadeSeconds, shadeWeight);
 
+        if (isEndpointShade) {
+          // Keep Endpoint Legs out of or into Shade as fast on foot as possible,
+          // even when shorter than the 30-second street-crossing forgiveness threshold.
+          shadeDelta +=
+            segment.durationSeconds * ENDPOINT_LEG_PENALTY_FACTOR * shadeWeight;
+        }
+      }
+
       const overlapMultiplier =
-        penalizedSegments && penalizedSegments.has(edge.segmentId) ? 3.0 : 1;
+        penalizedSegments && penalizedSegments.has(segment.segmentId) ? 3.0 : 1;
 
       const nextCost =
-        current.cost + (edge.durationSeconds + shadeDelta) * overlapMultiplier;
+        current.cost +
+        (segment.durationSeconds + shadeDelta) * overlapMultiplier;
 
-      const existingLabels = labelsPerNode[edge.toNode];
+      const existingLabels = labelsPerNode[segment.toNode];
       let dominated = false;
       for (const label of existingLabels) {
         if (
+          label.hasReachedSun === nextHasReachedSun &&
           label.cost <= nextCost + 1e-6 &&
           label.continuousShadeSeconds <= nextShade + 1e-6 &&
           label.elapsedSeconds <= nextElapsed + 1e-6
@@ -274,6 +326,7 @@ function searchRoute(
       for (let i = existingLabels.length - 1; i >= 0; i--) {
         const label = existingLabels[i];
         if (
+          label.hasReachedSun === nextHasReachedSun &&
           nextCost <= label.cost + 1e-6 &&
           nextShade <= label.continuousShadeSeconds + 1e-6 &&
           nextElapsed <= label.elapsedSeconds + 1e-6
@@ -296,12 +349,13 @@ function searchRoute(
       }
 
       const nextState: SearchState = {
-        node: edge.toNode,
+        node: segment.toNode,
         cost: nextCost,
         elapsedSeconds: nextElapsed,
         continuousShadeSeconds: nextShade,
+        hasReachedSun: nextHasReachedSun,
         parent: current,
-        viaSegmentId: edge.segmentId,
+        viaSegmentId: segment.segmentId,
       };
       existingLabels.push(nextState);
       queue.push(nextState);
@@ -311,12 +365,14 @@ function searchRoute(
   return null;
 }
 
+type RawCandidate = Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'>;
+
 function materializeCandidate(
   graph: RoutingGraph,
   goalState: SearchState,
   departureTimestampMs: number,
   solarCache: MinuteSolarCache,
-): Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'> {
+): RawCandidate {
   const { pack, segments } = graph;
   const reversed: Array<{ fromNode: number; toNode: number; segmentId: number }> =
     [];
@@ -370,10 +426,7 @@ function materializeCandidate(
       }
     }
 
-    if (
-      geom.hasDualSidewalks &&
-      (sunState.sunnySide === 'left' || sunState.sunnySide === 'right')
-    ) {
+    if (hasSunnySideCue(geom.hasDualSidewalks, sunState.sunnySide)) {
       sunnySideCueCount++;
     }
 
@@ -421,8 +474,6 @@ function materializeCandidate(
   };
 }
 
-type RawCandidate = Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'>;
-
 function routeSignature(steps: readonly SunnyRouteStep[]): string {
   return steps.map((s) => s.segmentId).join(',');
 }
@@ -431,17 +482,23 @@ function isStrictlyDominatedBy(
   candidate: RawCandidate,
   other: RawCandidate,
 ): boolean {
-  const notFaster = other.durationSeconds <= candidate.durationSeconds + 1e-3;
-  const notSunnier = other.sunlitPercent >= candidate.sunlitPercent;
-  const notLessShade =
+  const otherNoSlower =
+    other.durationSeconds <= candidate.durationSeconds + 1e-3;
+  const otherAtLeastAsSunlit = other.sunlitPercent >= candidate.sunlitPercent;
+  const otherNoLongerShade =
     other.longestShadeStretchSeconds <=
     candidate.longestShadeStretchSeconds + 1e-3;
-  const strictlyWorseInSome =
+  const otherStrictlyBetter =
     other.durationSeconds < candidate.durationSeconds - 1e-3 ||
     other.sunlitPercent > candidate.sunlitPercent ||
     other.longestShadeStretchSeconds <
       candidate.longestShadeStretchSeconds - 1e-3;
-  return notFaster && notSunnier && notLessShade && strictlyWorseInSome;
+  return (
+    otherNoSlower &&
+    otherAtLeastAsSunlit &&
+    otherNoLongerShade &&
+    otherStrictlyBetter
+  );
 }
 
 export function planSunnyRoutesOnGraph(
@@ -492,8 +549,8 @@ export function planSunnyRoutesOnGraph(
     }
   };
 
-  // Sweep from fastest (0) through Balanced to Max Sun shade weights
-  const weights = [0, 0.25, 1.0, 3.0, 10.0, 30.0];
+  // Sweep from Balanced through Max Sun shade weights (every profile penalizes Shade Stretches)
+  const weights = [0.6, 2.0, 6.0, 20.0];
   for (const weight of weights) {
     addIfUnique(
       searchRoute(
@@ -517,7 +574,7 @@ export function planSunnyRoutesOnGraph(
   );
 
   // If only 1 non-dominated route emerged (e.g. a grid with equally fast sunlit corridors),
-  // look for a distinct non-dominated alternative using a soft segment-overlap penalty.
+  // look for a distinct non-dominated alternative using a segment-overlap penalty.
   if (nonDominated.length === 1) {
     const first = nonDominated[0];
     const usedSegments = new Set(first.steps.map((s) => s.segmentId));
@@ -526,7 +583,7 @@ export function planSunnyRoutesOnGraph(
       originNode,
       destinationNode,
       request.departureTimestampMs,
-      2.5,
+      2.0,
       solarCache,
       usedSegments,
     );

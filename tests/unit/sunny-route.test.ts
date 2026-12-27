@@ -252,15 +252,15 @@ describe('Walk Planner Sunny Route seam', () => {
         { lat: 38.714, lon: -9.137 }, // 9 destination
       ],
       segments: [
-        // Route A: 4x (50m shade = 40s) + 4x (87.5m sun = 70s) = 550m = 440s total, 160s total shade, max stretch 40s
+        // Route A: 4x (50m shade = 40s) + 4x (75m sun = 60s) = 500m = 400s total, 160s total shade, max stretch 40s
         { startNode: 0, endNode: 1, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        { startNode: 1, endNode: 2, lengthMeters: 87.5, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
+        { startNode: 1, endNode: 2, lengthMeters: 75, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
         { startNode: 2, endNode: 3, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        { startNode: 3, endNode: 4, lengthMeters: 87.5, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
+        { startNode: 3, endNode: 4, lengthMeters: 75, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
         { startNode: 4, endNode: 5, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        { startNode: 5, endNode: 6, lengthMeters: 87.5, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
+        { startNode: 5, endNode: 6, lengthMeters: 75, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
         { startNode: 6, endNode: 7, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        { startNode: 7, endNode: 9, lengthMeters: 87.5, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
+        { startNode: 7, endNode: 9, lengthMeters: 75, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
         // Route B: 200m continuous shade (160s) + 300m sun (240s) = 500m = 400s total, 160s total shade, max stretch 160s
         { startNode: 0, endNode: 8, lengthMeters: 200, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
         { startNode: 8, endNode: 9, lengthMeters: 300, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
@@ -274,18 +274,19 @@ describe('Walk Planner Sunny Route seam', () => {
       departureTimestampMs: LISBON_MORNING_MS,
     });
 
-    const maxSun = plan.candidates[plan.candidates.length - 1];
-    expect(maxSun.steps.map((s) => s.segmentId)).toEqual([
+    const balanced = plan.candidates[0];
+    expect(balanced.steps.map((s) => s.segmentId)).toEqual([
       0, 1, 2, 3, 4, 5, 6, 7,
     ]);
-    expect(maxSun.longestShadeStretchSeconds).toBeCloseTo(40, 1);
+    expect(balanced.longestShadeStretchSeconds).toBeCloseTo(40, 1);
   });
 
   it('chooses the fastest Endpoint Leg out of Shade when origin sits in Shade and into Shade when destination sits in Shade', () => {
     // Origin (node 0) sits in Shade; Destination (node 5) sits in Shade.
-    // Fast origin exit: 0 -> 1 (50m = 40s Shade), Slow origin exit: 0 -> 2 (150m = 120s Shade)
-    // Sunlit middle: 1 -> 3 (200m = 160s Sunlit) and 2 -> 4 (100m = 80s Sunlit) and 1 -> 4 (220m Sunlit)
-    // Fast destination entry: 3 -> 5 (50m = 40s Shade), Slow destination entry: 4 -> 5 (150m = 120s Shade)
+    // Fast origin exit: 0 -> 1 (15m = 12s Shade, < 30s), Slow origin exit: 0 -> 2 (30m = 24s Shade, < 30s)
+    // Even below the 30s street-crossing forgiveness threshold, Endpoint Legs are kept as fast on foot as possible.
+    // Sunlit middle: 1 -> 3 (200m = 160s Sunlit) and 2 -> 4 (185m = 148s Sunlit)
+    // Fast destination entry: 3 -> 5 (15m = 12s Shade), Slow destination entry: 4 -> 5 (30m = 24s Shade)
     const packInput: CityPackInput = {
       azimuthBins: 72,
       sampleHeightCm: 160,
@@ -299,18 +300,18 @@ describe('Walk Planner Sunny Route seam', () => {
         { lat: 38.713, lon: -9.137 }, // 5 destination (in Shade)
       ],
       segments: [
-        // 0: fast origin Endpoint Leg (40s shade)
-        { startNode: 0, endNode: 1, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        // 1: slow origin Endpoint Leg (120s shade)
-        { startNode: 0, endNode: 2, lengthMeters: 150, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        // 2: sunlit avenue between fast exit and fast entry (160s sun)
+        // 0: fast origin Endpoint Leg (12s shade)
+        { startNode: 0, endNode: 1, lengthMeters: 15, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
+        // 1: slow origin Endpoint Leg (24s shade)
+        { startNode: 0, endNode: 2, lengthMeters: 30, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
+        // 2: sunlit avenue between fast exit and fast entry (160s sun; total route 184s)
         { startNode: 1, endNode: 3, lengthMeters: 200, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
-        // 3: sunlit avenue between slow exit and slow entry (80s sun)
-        { startNode: 2, endNode: 4, lengthMeters: 100, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
-        // 4: fast destination Endpoint Leg (40s shade)
-        { startNode: 3, endNode: 5, lengthMeters: 50, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
-        // 5: slow destination Endpoint Leg (120s shade)
-        { startNode: 4, endNode: 5, lengthMeters: 150, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
+        // 3: slightly shorter sunlit avenue between slow exit and slow entry (148s sun; total route 196s — slower in shade)
+        { startNode: 2, endNode: 4, lengthMeters: 185, hasDualSidewalks: true, leftHorizonDeg: uniformHorizons(72, 0), rightHorizonDeg: uniformHorizons(72, 0) },
+        // 4: fast destination Endpoint Leg (12s shade)
+        { startNode: 3, endNode: 5, lengthMeters: 15, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
+        // 5: slow destination Endpoint Leg (24s shade)
+        { startNode: 4, endNode: 5, lengthMeters: 30, hasDualSidewalks: false, leftHorizonDeg: uniformHorizons(72, 85), rightHorizonDeg: uniformHorizons(72, 85) },
       ],
     };
 
@@ -321,12 +322,12 @@ describe('Walk Planner Sunny Route seam', () => {
       departureTimestampMs: LISBON_MORNING_MS,
     });
 
-    const best = plan.candidates[plan.candidates.length - 1];
-    expect(best.steps.map((s) => s.segmentId)).toEqual([0, 2, 4]);
-    expect(best.steps[0].isEndpointLeg).toBe(true);
-    expect(best.steps[1].isEndpointLeg).toBe(false);
-    expect(best.steps[2].isEndpointLeg).toBe(true);
-    expect(best.longestShadeStretchSeconds).toBeCloseTo(40, 1);
+    const balanced = plan.candidates[0];
+    expect(balanced.steps.map((s) => s.segmentId)).toEqual([0, 2, 4]);
+    expect(balanced.steps[0].isEndpointLeg).toBe(true);
+    expect(balanced.steps[1].isEndpointLeg).toBe(false);
+    expect(balanced.steps[2].isEndpointLeg).toBe(true);
+    expect(balanced.longestShadeStretchSeconds).toBeCloseTo(12, 1);
   });
 
   it('returns 2 to 3 deduplicated Sunny Route candidates spanning Balanced and Max Sun trade-offs', () => {

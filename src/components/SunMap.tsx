@@ -23,6 +23,11 @@ import {
   createPlannerWorkerClient,
   type PlannerWorkerClient,
 } from '../planner/worker-client';
+import {
+  RouteCandidatesTray,
+  RouteModeToolbar,
+  type PickMode,
+} from './SunnyRouteControls';
 
 const FIXTURE_PACK_URL = '/fixtures/lisbon-baixa.swpk';
 const FIXTURE_BUILDINGS_URL = '/fixtures/lisbon-baixa-buildings.geojson';
@@ -34,23 +39,6 @@ interface MapStatus {
   error: string | null;
   sunlitCount: number;
   shadeCount: number;
-}
-
-type PickMode = 'origin' | 'destination';
-
-function formatWalkDuration(seconds: number): string {
-  if (seconds <= 0) return '0 min';
-  const mins = Math.max(1, Math.round(seconds / 60));
-  return `${mins} min`;
-}
-
-function formatShadeStretch(seconds: number): string {
-  const rounded = Math.round(seconds);
-  if (rounded <= 0) return '0s';
-  if (rounded < 60) return `${rounded}s`;
-  const mins = Math.floor(rounded / 60);
-  const rem = rounded % 60;
-  return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
 }
 
 export function SunMap() {
@@ -77,12 +65,12 @@ export function SunMap() {
   const activeCandidate: SunnyRouteCandidate | null =
     routePlan?.candidates[selectedCandidateIndex] ?? null;
 
-  const stateRef = useRef({
+  const routeSelectionRef = useRef({
     pickMode,
     effectiveOrigin,
     destination,
   });
-  stateRef.current = { pickMode, effectiveOrigin, destination };
+  routeSelectionRef.current = { pickMode, effectiveOrigin, destination };
 
   const requestRoutePlan = useCallback(
     async (origin: GeoPoint, dest: GeoPoint) => {
@@ -171,7 +159,7 @@ export function SunMap() {
         pickMode: currentMode,
         effectiveOrigin: currentOrigin,
         destination: currentDest,
-      } = stateRef.current;
+      } = routeSelectionRef.current;
 
       if (currentMode === 'origin' || !currentOrigin) {
         setCustomOrigin(tappedPoint);
@@ -288,36 +276,6 @@ export function SunMap() {
     );
   }, [activeCandidate, effectiveOrigin, destination, status.ready]);
 
-  const handleClearRoute = () => {
-    setCustomOrigin(null);
-    setDestination(null);
-    setRoutePlan(null);
-    setSelectedCandidateIndex(0);
-    setPickMode('destination');
-  };
-
-  const originLabel = customOrigin
-    ? 'Origin: Map pin'
-    : gpsOrigin
-      ? 'Origin: Live GPS'
-      : 'Origin: Tap map';
-
-  const destinationLabel = destination ? 'Dest: Map pin' : 'Dest: Tap map';
-
-  const activeRouteSegmentsAttr = activeCandidate
-    ? activeCandidate.steps.map((s) => s.segmentId).join(',')
-    : '';
-  const activeSunnySideCuesAttr = activeCandidate
-    ? activeCandidate.steps
-        .filter(
-          (s) =>
-            s.hasDualSidewalks &&
-            (s.sunnySide === 'left' || s.sunnySide === 'right'),
-        )
-        .map((s) => `${s.segmentId}:${s.sunnySide}`)
-        .join(',')
-    : '';
-
   return (
     <div className="sun-walk-shell">
       <div
@@ -341,36 +299,13 @@ export function SunMap() {
           </div>
         </div>
 
-        <div className="route-controls" role="toolbar" aria-label="Route controls">
-          <button
-            type="button"
-            className={`route-mode-btn ${pickMode === 'origin' ? 'route-mode-btn--active' : ''}`}
-            data-testid="origin-mode-button"
-            aria-pressed={pickMode === 'origin'}
-            onClick={() => setPickMode('origin')}
-          >
-            {originLabel}
-          </button>
-          <button
-            type="button"
-            className={`route-mode-btn ${pickMode === 'destination' ? 'route-mode-btn--active' : ''}`}
-            data-testid="destination-mode-button"
-            aria-pressed={pickMode === 'destination'}
-            onClick={() => setPickMode('destination')}
-          >
-            {destinationLabel}
-          </button>
-          {(destination || customOrigin) && (
-            <button
-              type="button"
-              className="route-clear-btn"
-              data-testid="clear-route-button"
-              onClick={handleClearRoute}
-            >
-              Clear
-            </button>
-          )}
-        </div>
+        <RouteModeToolbar
+          pickMode={pickMode}
+          hasCustomOrigin={customOrigin !== null}
+          hasGpsOrigin={gpsOrigin !== null}
+          hasDestination={destination !== null}
+          onSelectPickMode={setPickMode}
+        />
 
         {status.ready && (
           <span className="sr-only" data-testid="sun-map-ready">
@@ -384,56 +319,11 @@ export function SunMap() {
         )}
       </header>
 
-      {routePlan && routePlan.candidates.length > 0 && (
-        <section
-          className="route-candidates-tray"
-          aria-label="Sunny Route candidates"
-        >
-          <span
-            className="sr-only"
-            data-testid="active-route-map-state"
-            data-route-segments={activeRouteSegmentsAttr}
-            data-sunny-side-cues={activeSunnySideCuesAttr}
-          />
-          <div className="route-candidates-list">
-            {routePlan.candidates.map((candidate, index) => {
-              const isSelected = index === selectedCandidateIndex;
-              return (
-                <button
-                  key={candidate.id}
-                  type="button"
-                  className={`route-card ${isSelected ? 'route-card--selected' : ''}`}
-                  data-testid="route-candidate-card"
-                  aria-pressed={isSelected}
-                  onClick={() => setSelectedCandidateIndex(index)}
-                >
-                  <div className="route-card-header">
-                    <span className="route-card-label">{candidate.label}</span>
-                    <span className="route-card-duration">
-                      {formatWalkDuration(candidate.durationSeconds)}
-                    </span>
-                  </div>
-                  <div className="route-card-metrics">
-                    <span className="route-card-sunlit">
-                      {candidate.sunlitPercent}% Sunlit
-                    </span>
-                    <span className="route-card-shade">
-                      Shade Stretch:{' '}
-                      {formatShadeStretch(candidate.longestShadeStretchSeconds)}
-                    </span>
-                  </div>
-                  {candidate.sunnySideCueCount > 0 && (
-                    <div className="route-card-cues">
-                      {candidate.sunnySideCueCount} Sunny Side{' '}
-                      {candidate.sunnySideCueCount === 1 ? 'cue' : 'cues'}
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      <RouteCandidatesTray
+        candidates={routePlan?.candidates ?? []}
+        selectedIndex={selectedCandidateIndex}
+        onSelectCandidate={setSelectedCandidateIndex}
+      />
 
       <footer className="sun-map-footer">
         <span>Direção-Geral do Território (CC BY 4.0)</span>
