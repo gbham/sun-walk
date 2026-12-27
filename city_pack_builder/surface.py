@@ -6,19 +6,19 @@ from typing import Any, Mapping, Sequence
 
 METERS_PER_DEG_LAT = 111_320.0
 
-# ASPRS LiDAR classification codes for vegetation (dropped in v1 per ADR 0006)
-VEGETATION_CLASS_CODES = frozenset({3, 4, 5})
-VEGETATION_CLASS_LABELS = frozenset(
-    {
-        "vegetation",
-        "low_vegetation",
-        "medium_vegetation",
-        "high_vegetation",
-        "tree",
-        "trees",
-        "canopy",
-    }
-)
+# ASPRS LiDAR classification codes kept in v1 (ADR 0006: buildings and terrain only)
+SURFACE_CLASS_CODES = frozenset({2, 6})  # 2 = Ground, 6 = Building
+SURFACE_CLASS_LABELS = frozenset({"ground", "terrain", "building", "buildings"})
+
+
+def _lat_lon_to_xy(
+    origin_lat: float, origin_lon: float, lat: float, lon: float
+) -> tuple[float, float]:
+    meters_per_deg_lon = METERS_PER_DEG_LAT * math.cos(math.radians(origin_lat))
+    return (
+        (lon - origin_lon) * meters_per_deg_lon,
+        (lat - origin_lat) * METERS_PER_DEG_LAT,
+    )
 
 
 @dataclass(frozen=True)
@@ -30,21 +30,9 @@ class ElevationSurface:
     cols: int
     terrain_m: list[list[float]]
     surface_m: list[list[float]]
-    dropped_vegetation_points: int = 0
-
-    @property
-    def meters_per_deg_lon(self) -> float:
-        return METERS_PER_DEG_LAT * math.cos(math.radians(self.origin_lat))
 
     def lat_lon_to_xy(self, lat: float, lon: float) -> tuple[float, float]:
-        x = (lon - self.origin_lon) * self.meters_per_deg_lon
-        y = (lat - self.origin_lat) * METERS_PER_DEG_LAT
-        return x, y
-
-    def in_bounds(self, x: float, y: float) -> bool:
-        col = int(math.floor(x / self.cell_size_m))
-        row = int(math.floor(y / self.cell_size_m))
-        return 0 <= row < self.rows and 0 <= col < self.cols
+        return _lat_lon_to_xy(self.origin_lat, self.origin_lon, lat, lon)
 
     def sample_terrain(self, x: float, y: float) -> float:
         """Bilinearly interpolate terrain elevation from cell centers."""
@@ -67,21 +55,17 @@ class ElevationSurface:
         z1 = z01 + (z11 - z01) * tx
         return z0 + (z1 - z0) * ty
 
-    def sample_surface(self, x: float, y: float) -> float | None:
-        col = int(math.floor(x / self.cell_size_m))
-        row = int(math.floor(y / self.cell_size_m))
-        if 0 <= row < self.rows and 0 <= col < self.cols:
-            return self.surface_m[row][col]
-        return None
 
-
-def is_vegetation_classification(classification: int | str) -> bool:
+def is_surface_classification(classification: int | str) -> bool:
+    """Return True only for ground and building LiDAR classes (drops vegetation and noise)."""
     if isinstance(classification, int):
-        return classification in VEGETATION_CLASS_CODES
-    return classification.strip().lower() in VEGETATION_CLASS_LABELS
+        return classification in SURFACE_CLASS_CODES
+    return classification.strip().lower() in SURFACE_CLASS_LABELS
 
 
-def _validate_grid(grid: Sequence[Sequence[float]], rows: int, cols: int, name: str) -> None:
+def _validate_grid(
+    grid: Sequence[Sequence[float]], rows: int, cols: int, name: str
+) -> None:
     if len(grid) != rows or any(len(row) != cols for row in grid):
         raise ValueError(f"{name} grid dimensions must match terrain_m ({rows}x{cols})")
 
@@ -90,7 +74,7 @@ def prepare_surface(
     raster: Mapping[str, Any],
     lidar_points: Sequence[Mapping[str, Any]] = (),
 ) -> ElevationSurface:
-    """Prepare a building-and-terrain surface raster, dropping all vegetation (ADR 0006)."""
+    """Prepare a building-and-terrain surface raster, dropping vegetation (ADR 0006)."""
     origin_lat = float(raster["origin_lat"])
     origin_lon = float(raster["origin_lon"])
     cell_size_m = float(raster["cell_size_m"])
@@ -116,36 +100,24 @@ def prepare_surface(
                 if h > 0.0:
                     surface_m[r][c] = max(surface_m[r][c], terrain_m[r][c] + h)
 
-    building_dsm = raster.get("building_dsm_m")
-    if building_dsm is not None:
-        _validate_grid(building_dsm, rows, cols, "building_dsm_m")
-        for r in range(rows):
-            for c in range(cols):
-                surface_m[r][c] = max(surface_m[r][c], float(building_dsm[r][c]))
-
     # Note: any raster["vegetation_height_m"] is intentionally ignored in v1 (ADR 0006).
 
-    meters_per_deg_lon = METERS_PER_DEG_LAT * math.cos(math.radians(origin_lat))
-    dropped_vegetation = 0
-
     for pt in lidar_points:
-        classification = pt["classification"]
-        if is_vegetation_classification(classification):
-            dropped_vegetation += 1
+        if not is_surface_classification(pt["classification"]):
             continue
 
         if "x" in pt and "y" in pt:
             x = float(pt["x"])
             y = float(pt["y"])
         else:
-            x = (float(pt["lon"]) - origin_lon) * meters_per_deg_lon
-            y = (float(pt["lat"]) - origin_lat) * METERS_PER_DEG_LAT
+            x, y = _lat_lon_to_xy(
+                origin_lat, origin_lon, float(pt["lat"]), float(pt["lon"])
+            )
 
         col = int(math.floor(x / cell_size_m))
         row = int(math.floor(y / cell_size_m))
         if 0 <= row < rows and 0 <= col < cols:
-            z = float(pt["z"])
-            surface_m[row][col] = max(surface_m[row][col], z)
+            surface_m[row][col] = max(surface_m[row][col], float(pt["z"]))
 
     return ElevationSurface(
         origin_lat=origin_lat,
@@ -155,5 +127,4 @@ def prepare_surface(
         cols=cols,
         terrain_m=terrain_m,
         surface_m=surface_m,
-        dropped_vegetation_points=dropped_vegetation,
     )

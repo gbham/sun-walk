@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct
-from typing import Literal, Sequence
+from typing import Literal, NamedTuple, Sequence
 
 CITY_PACK_MAGIC = b"SWPK"
 CITY_PACK_VERSION = 2
@@ -192,6 +192,15 @@ def encode_city_pack(
     return b"".join(parts)
 
 
+class _RawSegmentHeader(NamedTuple):
+    start_node: int
+    end_node: int
+    length_dm: int
+    flags: int
+    gain_dm: int
+    loss_dm: int
+
+
 def decode_city_pack(payload: bytes) -> CityPackData:
     if len(payload) < CITY_PACK_HEADER_BYTES:
         raise ValueError("City Pack buffer is smaller than 32-byte header")
@@ -236,7 +245,7 @@ def decode_city_pack(payload: bytes) -> CityPackData:
         nodes.append(GeoPoint(lat=lat_e6 / COORD_SCALE, lon=lon_e6 / COORD_SCALE))
         offset += NODE_RECORD_BYTES
 
-    raw_segments: list[tuple[int, int, int, int, int, int]] = []
+    raw_segments: list[_RawSegmentHeader] = []
     for _ in range(segment_count):
         if version >= 2:
             start_node, end_node, length_dm, flags, gain_dm, loss_dm = (
@@ -248,11 +257,13 @@ def decode_city_pack(payload: bytes) -> CityPackData:
             )
             gain_dm = 0
             loss_dm = 0
-        raw_segments.append((start_node, end_node, length_dm, flags, gain_dm, loss_dm))
+        raw_segments.append(
+            _RawSegmentHeader(start_node, end_node, length_dm, flags, gain_dm, loss_dm)
+        )
         offset += segment_bytes
 
     segments: list[StreetSegmentRecord] = []
-    for start_node, end_node, length_dm, flags, gain_dm, loss_dm in raw_segments:
+    for seg_header in raw_segments:
         left = [
             decode_horizon_byte(payload[offset + i]) for i in range(azimuth_bins)
         ]
@@ -263,13 +274,13 @@ def decode_city_pack(payload: bytes) -> CityPackData:
         offset += azimuth_bins
         segments.append(
             StreetSegmentRecord(
-                start_node=start_node,
-                end_node=end_node,
-                length_meters=length_dm / LENGTH_SCALE,
-                has_dual_sidewalks=(flags & SEGMENT_FLAG_DUAL_SIDEWALKS) != 0,
-                is_stairs=(flags & SEGMENT_FLAG_IS_STAIRS) != 0,
-                elevation_gain_meters=gain_dm / LENGTH_SCALE,
-                elevation_loss_meters=loss_dm / LENGTH_SCALE,
+                start_node=seg_header.start_node,
+                end_node=seg_header.end_node,
+                length_meters=seg_header.length_dm / LENGTH_SCALE,
+                has_dual_sidewalks=(seg_header.flags & SEGMENT_FLAG_DUAL_SIDEWALKS) != 0,
+                is_stairs=(seg_header.flags & SEGMENT_FLAG_IS_STAIRS) != 0,
+                elevation_gain_meters=seg_header.gain_dm / LENGTH_SCALE,
+                elevation_loss_meters=seg_header.loss_dm / LENGTH_SCALE,
                 left_horizon_deg=left,
                 right_horizon_deg=right,
             )

@@ -199,13 +199,14 @@ def test_drops_lidar_vegetation_points_and_keeps_buildings_and_terrain_in_shade(
             vegetation[r][c] = 28.0
 
     # Synthetic LiDAR points:
-    # - Tall vegetation points (ASPRS 3, 4, 5 + string label) immediately west at x = 34 m
+    # - Tall vegetation points (ASPRS 3, 4, 5 + string label) and noise (ASPRS 7) west at x = 34 m
     # - Building points (ASPRS 6) immediately east at x = 46 m, z = 25.6 m (delta_z = 14.0 m at d = 6 m)
     lidar_points = [
         {"x": 34.0, "y": 40.0, "z": 36.0, "classification": 3},
         {"x": 34.0, "y": 40.0, "z": 38.0, "classification": 4},
         {"x": 34.0, "y": 40.0, "z": 40.0, "classification": 5},
         {"x": 34.0, "y": 40.0, "z": 42.0, "classification": "high_vegetation"},
+        {"x": 34.0, "y": 40.0, "z": 45.0, "classification": 7},
         {"x": 46.0, "y": 38.0, "z": 25.6, "classification": 6},
         {"x": 46.0, "y": 40.0, "z": 25.6, "classification": 6},
         {"x": 46.0, "y": 42.0, "z": 25.6, "classification": 6},
