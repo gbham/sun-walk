@@ -107,6 +107,8 @@ export function SunMap() {
   const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
   const [destination, setDestination] = useState<GeoPoint | null>(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
+  const [avoidStairsAndSteepClimbs, setAvoidStairsAndSteepClimbs] =
+    useState(false);
   const [activeLoopMinutes, setActiveLoopMinutes] =
     useState<SunLoopDurationMinutes | null>(null);
   const [walkPlan, setWalkPlan] = useState<
@@ -127,12 +129,14 @@ export function SunMap() {
     effectiveOrigin,
     destination,
     activeLoopMinutes,
+    avoidStairsAndSteepClimbs,
   });
   routeSelectionRef.current = {
     pickMode,
     effectiveOrigin,
     destination,
     activeLoopMinutes,
+    avoidStairsAndSteepClimbs,
   };
 
   const runWorkerPlan = useCallback(
@@ -161,26 +165,32 @@ export function SunMap() {
   );
 
   const requestRoutePlan = useCallback(
-    (origin: GeoPoint, dest: GeoPoint) =>
+    (origin: GeoPoint, dest: GeoPoint, avoidStairs: boolean) =>
       runWorkerPlan(async (worker) => ({
         kind: 'sunny-route',
         plan: await worker.planSunnyRoutes({
           origin,
           destination: dest,
           departureTimestampMs: Date.now(),
+          avoidStairsAndSteepClimbs: avoidStairs,
         }),
       })),
     [runWorkerPlan],
   );
 
   const requestSunLoopPlan = useCallback(
-    (origin: GeoPoint, targetDurationMinutes: SunLoopDurationMinutes) =>
+    (
+      origin: GeoPoint,
+      targetDurationMinutes: SunLoopDurationMinutes,
+      avoidStairs: boolean,
+    ) =>
       runWorkerPlan(async (worker) => ({
         kind: 'sun-loop',
         plan: await worker.planSunLoops({
           origin,
           targetDurationMinutes,
           departureTimestampMs: Date.now(),
+          avoidStairsAndSteepClimbs: avoidStairs,
         }),
       })),
     [runWorkerPlan],
@@ -192,10 +202,33 @@ export function SunMap() {
         effectiveOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
       setActiveLoopMinutes(minutes);
       setDestination(null);
-      void requestSunLoopPlan(origin, minutes);
+      void requestSunLoopPlan(
+        origin,
+        minutes,
+        routeSelectionRef.current.avoidStairsAndSteepClimbs,
+      );
     },
     [effectiveOrigin, requestSunLoopPlan],
   );
+
+  const handleToggleAvoidStairs = useCallback(() => {
+    setAvoidStairsAndSteepClimbs((prev) => {
+      const next = !prev;
+      const {
+        effectiveOrigin: currentOrigin,
+        destination: currentDest,
+        activeLoopMinutes: currentLoopMinutes,
+      } = routeSelectionRef.current;
+      if (currentLoopMinutes !== null) {
+        const origin =
+          currentOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+        void requestSunLoopPlan(origin, currentLoopMinutes, next);
+      } else if (currentOrigin && currentDest) {
+        void requestRoutePlan(currentOrigin, currentDest, next);
+      }
+      return next;
+    });
+  }, [requestRoutePlan, requestSunLoopPlan]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -255,20 +288,25 @@ export function SunMap() {
           effectiveOrigin: currentOrigin,
           destination: currentDest,
           activeLoopMinutes: currentLoopMinutes,
+          avoidStairsAndSteepClimbs: currentAvoidStairs,
         } = routeSelectionRef.current;
 
         if (currentMode === 'origin' || !currentOrigin) {
           setCustomOrigin(tappedPoint);
           setPickMode('destination');
           if (currentLoopMinutes !== null) {
-            void requestSunLoopPlan(tappedPoint, currentLoopMinutes);
+            void requestSunLoopPlan(
+              tappedPoint,
+              currentLoopMinutes,
+              currentAvoidStairs,
+            );
           } else if (currentDest) {
-            void requestRoutePlan(tappedPoint, currentDest);
+            void requestRoutePlan(tappedPoint, currentDest, currentAvoidStairs);
           }
         } else {
           setActiveLoopMinutes(null);
           setDestination(tappedPoint);
-          void requestRoutePlan(currentOrigin, tappedPoint);
+          void requestRoutePlan(currentOrigin, tappedPoint, currentAvoidStairs);
         }
       });
     }
@@ -507,7 +545,9 @@ export function SunMap() {
           hasCustomOrigin={customOrigin !== null}
           hasGpsOrigin={gpsOrigin !== null}
           hasDestination={destination !== null}
+          avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
           onSelectPickMode={setPickMode}
+          onToggleAvoidStairs={handleToggleAvoidStairs}
         />
 
         <SunLoopPresetBar
@@ -542,12 +582,15 @@ export function SunMap() {
 
       <RouteCandidatesTray
         candidates={activeCandidates}
+        hasPlannedRoute={walkPlan !== null}
+        avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
         selectedIndex={selectedCandidateIndex}
         ariaLabel={
           walkPlan?.kind === 'sun-loop'
             ? 'Sun Loop candidates'
             : 'Sunny Route candidates'
         }
+        emptyKind={walkPlan?.kind === 'sun-loop' ? 'Sun Loop' : 'Sunny Route'}
         onSelectCandidate={setSelectedCandidateIndex}
       />
 

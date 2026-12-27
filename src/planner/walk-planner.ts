@@ -22,6 +22,7 @@ import {
   type SunnyRouteRequest,
   type SunnyRouteStep,
   type WalkCandidate,
+  type WalkPreferences,
 } from './sunny-route';
 import {
   planSunLoopsOnGraph,
@@ -49,6 +50,7 @@ export {
   type SunnyRouteStep,
   type SunnySide,
   type WalkCandidate,
+  type WalkPreferences,
 };
 
 export interface SunMapSnapshot {

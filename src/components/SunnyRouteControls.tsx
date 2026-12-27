@@ -26,7 +26,9 @@ interface RouteModeToolbarProps {
   hasCustomOrigin: boolean;
   hasGpsOrigin: boolean;
   hasDestination: boolean;
+  avoidStairsAndSteepClimbs: boolean;
   onSelectPickMode: (mode: PickMode) => void;
+  onToggleAvoidStairs: () => void;
 }
 
 export function RouteModeToolbar({
@@ -34,7 +36,9 @@ export function RouteModeToolbar({
   hasCustomOrigin,
   hasGpsOrigin,
   hasDestination,
+  avoidStairsAndSteepClimbs,
   onSelectPickMode,
+  onToggleAvoidStairs,
 }: RouteModeToolbarProps) {
   const originLabel = hasCustomOrigin
     ? 'Origin: Map pin'
@@ -45,25 +49,43 @@ export function RouteModeToolbar({
   const destinationLabel = hasDestination ? 'Dest: Map pin' : 'Dest: Tap map';
 
   return (
-    <div className="route-controls" role="toolbar" aria-label="Route controls">
-      <button
-        type="button"
-        className={`route-mode-btn ${pickMode === 'origin' ? 'route-mode-btn--active' : ''}`}
-        data-testid="origin-mode-button"
-        aria-pressed={pickMode === 'origin'}
-        onClick={() => onSelectPickMode('origin')}
-      >
-        {originLabel}
-      </button>
-      <button
-        type="button"
-        className={`route-mode-btn ${pickMode === 'destination' ? 'route-mode-btn--active' : ''}`}
-        data-testid="destination-mode-button"
-        aria-pressed={pickMode === 'destination'}
-        onClick={() => onSelectPickMode('destination')}
-      >
-        {destinationLabel}
-      </button>
+    <div className="route-controls-wrapper">
+      <div className="route-controls" role="toolbar" aria-label="Route controls">
+        <button
+          type="button"
+          className={`route-mode-btn ${pickMode === 'origin' ? 'route-mode-btn--active' : ''}`}
+          data-testid="origin-mode-button"
+          aria-pressed={pickMode === 'origin'}
+          onClick={() => onSelectPickMode('origin')}
+        >
+          {originLabel}
+        </button>
+        <button
+          type="button"
+          className={`route-mode-btn ${pickMode === 'destination' ? 'route-mode-btn--active' : ''}`}
+          data-testid="destination-mode-button"
+          aria-pressed={pickMode === 'destination'}
+          onClick={() => onSelectPickMode('destination')}
+        >
+          {destinationLabel}
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={avoidStairsAndSteepClimbs}
+          className={`route-mode-btn ${avoidStairsAndSteepClimbs ? 'route-mode-btn--active' : ''}`}
+          data-testid="avoid-stairs-toggle"
+          onClick={onToggleAvoidStairs}
+        >
+          Avoid stairs &amp; steep climbs
+        </button>
+      </div>
+      {avoidStairsAndSteepClimbs && (
+        <p className="route-terrain-note" data-testid="avoid-stairs-note">
+          Skips mapped stairs and avoids slopes over 10% where possible;
+          unmapped steps or curbs may remain.
+        </p>
+      )}
     </div>
   );
 }
@@ -105,18 +127,37 @@ export function SunLoopPresetBar({
 
 interface RouteCandidatesTrayProps {
   candidates: readonly WalkCandidate[];
+  hasPlannedRoute: boolean;
+  avoidStairsAndSteepClimbs: boolean;
   selectedIndex: number;
   ariaLabel?: string;
+  emptyKind?: 'Sunny Route' | 'Sun Loop';
   onSelectCandidate: (index: number) => void;
 }
 
 export function RouteCandidatesTray({
   candidates,
+  hasPlannedRoute,
+  avoidStairsAndSteepClimbs,
   selectedIndex,
   ariaLabel = 'Sunny Route candidates',
+  emptyKind = 'Sunny Route',
   onSelectCandidate,
 }: RouteCandidatesTrayProps) {
-  if (candidates.length === 0) return null;
+  if (candidates.length === 0) {
+    if (!hasPlannedRoute) return null;
+    return (
+      <section className="route-candidates-tray" aria-label={ariaLabel}>
+        <div className="route-empty-notice" role="status">
+          {avoidStairsAndSteepClimbs
+            ? `No ${emptyKind} found without mapped stairs.`
+            : emptyKind === 'Sun Loop'
+              ? 'No Sun Loop found for this duration.'
+              : 'No Sunny Route found between these points.'}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="route-candidates-tray" aria-label={ariaLabel}>

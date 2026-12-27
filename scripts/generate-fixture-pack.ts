@@ -116,12 +116,19 @@ for (let r = 0; r < LATS.length; r++) {
         rightHorizonDeg: uniform(74),
       });
     } else {
-      // Narrow Pombaline cross-alleys (core r=4, r=6) in deep building canyon
+      // Narrow Pombaline cross-alleys (core r=4, r=6) in deep building canyon:
+      // - core r=6, c=3->4 drops steeply (>10% slope) from Chiado hillside into Baixa
+      // - core r=4, c=4->5 includes mapped hillside stairs climbing east
+      const isSteepHillside = r === 6 && c === 3;
+      const isHillsideStairs = r === 4 && c === 4;
       segments.push({
         startNode,
         endNode,
         lengthMeters: 104,
         hasDualSidewalks: false,
+        isStairs: isHillsideStairs,
+        elevationGainMeters: isHillsideStairs ? 4 : 0,
+        elevationLossMeters: isSteepHillside ? 12 : 0,
         leftHorizonDeg: uniform(78),
         rightHorizonDeg: uniform(78),
       });
