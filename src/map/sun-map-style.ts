@@ -5,6 +5,8 @@ import type { StreetSegmentSunState } from '../planner/walk-planner';
 export const SUNLIT_COLOR = '#f59e0b';
 export const SHADE_COLOR = '#475569';
 export const STREET_SEGMENTS_SOURCE_ID = 'street-segments';
+export const STREET_SEGMENTS_LAYER_ID = 'street-segments-sun';
+export const ACTIVE_STREET_SEGMENT_LAYER_ID = 'street-segments-active';
 
 export interface StreetSegmentFeature {
   type: 'Feature';
@@ -118,7 +120,22 @@ export function createMutedBasemapStyle(
         },
       },
       {
-        id: 'street-segments-sun',
+        id: ACTIVE_STREET_SEGMENT_LAYER_ID,
+        type: 'line',
+        source: STREET_SEGMENTS_SOURCE_ID,
+        filter: ['==', ['get', 'segmentId'], -1],
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 13,
+          'line-opacity': 0.85,
+        },
+      },
+      {
+        id: STREET_SEGMENTS_LAYER_ID,
         type: 'line',
         source: STREET_SEGMENTS_SOURCE_ID,
         layout: {
