@@ -1,4 +1,9 @@
-import type { CityPackInfo, SunMapSnapshot } from './walk-planner';
+import type {
+  CityPackInfo,
+  SunMapSnapshot,
+  SunnyRoutePlan,
+  SunnyRouteRequest,
+} from './walk-planner';
 import type {
   PlannerWorkerRequest,
   PlannerWorkerResponse,
@@ -7,6 +12,7 @@ import type {
 export interface PlannerWorkerClient {
   loadCityPack(packBuffer: ArrayBuffer): Promise<CityPackInfo>;
   evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot>;
+  planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan>;
   terminate(): void;
 }
 
@@ -76,6 +82,18 @@ export function createPlannerWorkerClient(): PlannerWorkerClient {
         throw new Error('Unexpected worker response for evaluate-sun-map');
       }
       return response.snapshot;
+    },
+
+    async planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan> {
+      const response = await send({
+        id: nextId++,
+        type: 'plan-sunny-routes',
+        request,
+      });
+      if (!response.ok || response.type !== 'sunny-routes') {
+        throw new Error('Unexpected worker response for plan-sunny-routes');
+      }
+      return response.plan;
     },
 
     terminate(): void {

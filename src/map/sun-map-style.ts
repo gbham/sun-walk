@@ -1,12 +1,23 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import type { StreetSegmentGeometry } from '../city-pack/format';
-import type { StreetSegmentSunState } from '../planner/walk-planner';
+import type { GeoPoint, StreetSegmentGeometry } from '../city-pack/format';
+import { hasSunnySideCue } from '../planner/segment-sun';
+import type {
+  StreetSegmentSunState,
+  SunnyRouteCandidate,
+} from '../planner/walk-planner';
 
 export const SUNLIT_COLOR = '#f59e0b';
 export const SHADE_COLOR = '#475569';
+export const ACTIVE_ROUTE_SUNLIT_COLOR = '#fbbf24';
+export const ACTIVE_ROUTE_SHADE_COLOR = '#334155';
+export const SUNNY_SIDE_CUE_COLOR = '#fef08a';
+
 export const STREET_SEGMENTS_SOURCE_ID = 'street-segments';
 export const STREET_SEGMENTS_LAYER_ID = 'street-segments-sun';
 export const ACTIVE_STREET_SEGMENT_LAYER_ID = 'street-segments-active';
+export const ACTIVE_ROUTE_SOURCE_ID = 'active-route';
+export const SUNNY_SIDE_CUES_SOURCE_ID = 'sunny-side-cues';
+export const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
 
 export interface StreetSegmentFeature {
   type: 'Feature';
@@ -25,6 +36,53 @@ export interface StreetSegmentFeature {
 export interface StreetSegmentFeatureCollection {
   type: 'FeatureCollection';
   features: StreetSegmentFeature[];
+}
+
+export interface ActiveRouteFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    id: number;
+    properties: {
+      segmentId: number;
+      sunlit: boolean;
+      sunnySide: StreetSegmentSunState['sunnySide'];
+    };
+    geometry: {
+      type: 'LineString';
+      coordinates: [[number, number], [number, number]];
+    };
+  }>;
+}
+
+export interface SunnySideCuesFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    id: number;
+    properties: {
+      segmentId: number;
+      sunnySide: 'left' | 'right';
+    };
+    geometry: {
+      type: 'LineString';
+      coordinates: [[number, number], [number, number]];
+    };
+  }>;
+}
+
+export interface RouteEndpointsFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: {
+      kind: 'origin' | 'destination';
+    };
+    geometry: {
+      type: 'Point';
+      coordinates: [number, number];
+    };
+  }>;
 }
 
 export function buildStreetSegmentsGeoJson(
@@ -62,6 +120,94 @@ export function buildStreetSegmentsGeoJson(
   };
 }
 
+export function buildActiveRouteGeoJson(
+  candidate: SunnyRouteCandidate | null,
+): ActiveRouteFeatureCollection {
+  if (!candidate) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features: candidate.steps.map((step) => ({
+      type: 'Feature',
+      id: step.segmentId,
+      properties: {
+        segmentId: step.segmentId,
+        sunlit: step.sunlit,
+        sunnySide: step.sunnySide,
+      },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [step.start.lon, step.start.lat],
+          [step.end.lon, step.end.lat],
+        ],
+      },
+    })),
+  };
+}
+
+export function buildSunnySideCuesGeoJson(
+  candidate: SunnyRouteCandidate | null,
+): SunnySideCuesFeatureCollection {
+  if (!candidate) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const features: SunnySideCuesFeatureCollection['features'] = [];
+  for (const step of candidate.steps) {
+    if (hasSunnySideCue(step.hasDualSidewalks, step.sunnySide)) {
+      features.push({
+        type: 'Feature',
+        id: step.segmentId,
+        properties: {
+          segmentId: step.segmentId,
+          sunnySide: step.sunnySide,
+        },
+        geometry: {
+          type: 'LineString',
+          // Always canonical segment direction so MapLibre line-offset matches left/right
+          coordinates: [
+            [step.segmentStart.lon, step.segmentStart.lat],
+            [step.segmentEnd.lon, step.segmentEnd.lat],
+          ],
+        },
+      });
+    }
+  }
+
+  return { type: 'FeatureCollection', features };
+}
+
+export function buildRouteEndpointsGeoJson(
+  origin: GeoPoint | null,
+  destination: GeoPoint | null,
+): RouteEndpointsFeatureCollection {
+  const features: RouteEndpointsFeatureCollection['features'] = [];
+  if (origin) {
+    features.push({
+      type: 'Feature',
+      properties: { kind: 'origin' },
+      geometry: {
+        type: 'Point',
+        coordinates: [origin.lon, origin.lat],
+      },
+    });
+  }
+  if (destination) {
+    features.push({
+      type: 'Feature',
+      properties: { kind: 'destination' },
+      geometry: {
+        type: 'Point',
+        coordinates: [destination.lon, destination.lat],
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
 export function createMutedBasemapStyle(
   buildingsGeoJsonUrl: string,
 ): StyleSpecification {
@@ -73,6 +219,27 @@ export function createMutedBasemapStyle(
         data: buildingsGeoJsonUrl,
       },
       [STREET_SEGMENTS_SOURCE_ID]: {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
+      [ACTIVE_ROUTE_SOURCE_ID]: {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
+      [SUNNY_SIDE_CUES_SOURCE_ID]: {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
+      [ROUTE_ENDPOINTS_SOURCE_ID]: {
         type: 'geojson',
         data: {
           type: 'FeatureCollection',
@@ -150,6 +317,78 @@ export function createMutedBasemapStyle(
             SHADE_COLOR,
           ],
           'line-width': 7,
+        },
+      },
+      {
+        id: 'active-route-casing',
+        type: 'line',
+        source: ACTIVE_ROUTE_SOURCE_ID,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 13,
+          'line-opacity': 0.9,
+        },
+      },
+      {
+        id: 'active-route-line',
+        type: 'line',
+        source: ACTIVE_ROUTE_SOURCE_ID,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': [
+            'case',
+            ['get', 'sunlit'],
+            ACTIVE_ROUTE_SUNLIT_COLOR,
+            ACTIVE_ROUTE_SHADE_COLOR,
+          ],
+          'line-width': 8,
+        },
+      },
+      {
+        id: 'sunny-side-cues-line',
+        type: 'line',
+        source: SUNNY_SIDE_CUES_SOURCE_ID,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': SUNNY_SIDE_CUE_COLOR,
+          'line-width': 3.5,
+          'line-dasharray': [2, 1.5],
+          'line-offset': [
+            'match',
+            ['get', 'sunnySide'],
+            'left',
+            -8,
+            'right',
+            8,
+            0,
+          ],
+        },
+      },
+      {
+        id: 'route-endpoints-circle',
+        type: 'circle',
+        source: ROUTE_ENDPOINTS_SOURCE_ID,
+        paint: {
+          'circle-radius': 7,
+          'circle-color': [
+            'match',
+            ['get', 'kind'],
+            'origin',
+            '#0284c7',
+            '#dc2626',
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
         },
       },
     ],

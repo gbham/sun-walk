@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GeoPoint } from '../city-pack/format';
@@ -9,20 +9,36 @@ import {
   type LocationFallbackReason,
 } from '../location/lisbon-location';
 import {
+  ACTIVE_ROUTE_SOURCE_ID,
   ACTIVE_STREET_SEGMENT_LAYER_ID,
+  buildActiveRouteGeoJson,
+  buildRouteEndpointsGeoJson,
   buildStreetSegmentsGeoJson,
+  buildSunnySideCuesGeoJson,
   createMutedBasemapStyle,
+  ROUTE_ENDPOINTS_SOURCE_ID,
   STREET_SEGMENTS_LAYER_ID,
   STREET_SEGMENTS_SOURCE_ID,
+  SUNNY_SIDE_CUES_SOURCE_ID,
 } from '../map/sun-map-style';
 import type {
   CityPackInfo,
   StreetSegmentSunState,
   SunMapSnapshot,
+  SunnyRouteCandidate,
+  SunnyRoutePlan,
 } from '../planner/walk-planner';
-import { createPlannerWorkerClient } from '../planner/worker-client';
+import {
+  createPlannerWorkerClient,
+  type PlannerWorkerClient,
+} from '../planner/worker-client';
 import { FieldDebugPanel } from './FieldDebugPanel';
 import { LocationFallbackNotice } from './LocationFallbackNotice';
+import {
+  RouteCandidatesTray,
+  RouteModeToolbar,
+  type PickMode,
+} from './SunnyRouteControls';
 
 const FIXTURE_PACK_URL = '/fixtures/lisbon-baixa.swpk';
 const FIXTURE_BUILDINGS_URL = '/fixtures/lisbon-baixa-buildings.geojson';
@@ -46,6 +62,8 @@ interface MapStatus {
 export function SunMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const workerRef = useRef<PlannerWorkerClient | null>(null);
+  const packReadyRef = useRef(false);
   const packInfoRef = useRef<CityPackInfo | null>(null);
   const snapshotRef = useRef<SunMapSnapshot | null>(null);
   const userSelectedSegmentRef = useRef(false);
@@ -65,11 +83,7 @@ export function SunMap() {
 
   useEffect(() => {
     const map = mapRef.current;
-    if (
-      !map ||
-      !map.isStyleLoaded() ||
-      !map.getLayer(ACTIVE_STREET_SEGMENT_LAYER_ID)
-    ) {
+    if (!map || !map.getLayer(ACTIVE_STREET_SEGMENT_LAYER_ID)) {
       return;
     }
     map.setFilter(ACTIVE_STREET_SEGMENT_LAYER_ID, [
@@ -79,12 +93,53 @@ export function SunMap() {
     ]);
   }, [activeSegmentId, status.ready]);
 
+  const [gpsOrigin, setGpsOrigin] = useState<GeoPoint | null>(null);
+  const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
+  const [destination, setDestination] = useState<GeoPoint | null>(null);
+  const [pickMode, setPickMode] = useState<PickMode>('destination');
+  const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
+  const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
+
+  const effectiveOrigin = customOrigin ?? gpsOrigin;
+  const activeCandidate: SunnyRouteCandidate | null =
+    routePlan?.candidates[selectedCandidateIndex] ?? null;
+
+  const routeSelectionRef = useRef({
+    pickMode,
+    effectiveOrigin,
+    destination,
+  });
+  routeSelectionRef.current = { pickMode, effectiveOrigin, destination };
+
+  const requestRoutePlan = useCallback(
+    async (origin: GeoPoint, dest: GeoPoint) => {
+      const worker = workerRef.current;
+      if (!worker || !packReadyRef.current) return;
+      try {
+        const plan = await worker.planSunnyRoutes({
+          origin,
+          destination: dest,
+          departureTimestampMs: Date.now(),
+        });
+        setRoutePlan(plan);
+        setSelectedCandidateIndex(0);
+      } catch (err) {
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     let cancelled = false;
     const workerClient = createPlannerWorkerClient();
+    workerRef.current = workerClient;
     let refreshTimer: number | null = null;
 
     const map = new maplibregl.Map({
@@ -120,29 +175,47 @@ export function SunMap() {
     });
 
     map.on('click', (event) => {
+      const tappedPoint: GeoPoint = {
+        lat: event.lngLat.lat,
+        lon: event.lngLat.lng,
+      };
       const packInfo = packInfoRef.current;
-      if (!packInfo) return;
+      if (packInfo) {
+        const hitBox: [[number, number], [number, number]] = [
+          [event.point.x - TAP_HIT_RADIUS_PX, event.point.y - TAP_HIT_RADIUS_PX],
+          [event.point.x + TAP_HIT_RADIUS_PX, event.point.y + TAP_HIT_RADIUS_PX],
+        ];
+        const features = map.queryRenderedFeatures(hitBox, {
+          layers: [STREET_SEGMENTS_LAYER_ID],
+        });
 
-      const hitBox: [[number, number], [number, number]] = [
-        [event.point.x - TAP_HIT_RADIUS_PX, event.point.y - TAP_HIT_RADIUS_PX],
-        [event.point.x + TAP_HIT_RADIUS_PX, event.point.y + TAP_HIT_RADIUS_PX],
-      ];
-      const features = map.queryRenderedFeatures(hitBox, {
-        layers: [STREET_SEGMENTS_LAYER_ID],
-      });
+        const hitSegmentId = features[0]?.properties?.segmentId;
+        const nextSegmentId =
+          typeof hitSegmentId === 'number'
+            ? hitSegmentId
+            : findNearestStreetSegment(tappedPoint, packInfo.segments);
 
-      const hitSegmentId = features[0]?.properties?.segmentId;
-      const nextSegmentId =
-        typeof hitSegmentId === 'number'
-          ? hitSegmentId
-          : findNearestStreetSegment(
-              { lat: event.lngLat.lat, lon: event.lngLat.lng },
-              packInfo.segments,
-            );
+        if (nextSegmentId !== null) {
+          userSelectedSegmentRef.current = true;
+          setActiveSegmentId(nextSegmentId);
+        }
+      }
 
-      if (nextSegmentId !== null) {
-        userSelectedSegmentRef.current = true;
-        setActiveSegmentId(nextSegmentId);
+      const {
+        pickMode: currentMode,
+        effectiveOrigin: currentOrigin,
+        destination: currentDest,
+      } = routeSelectionRef.current;
+
+      if (currentMode === 'origin' || !currentOrigin) {
+        setCustomOrigin(tappedPoint);
+        setPickMode('destination');
+        if (currentDest) {
+          void requestRoutePlan(tappedPoint, currentDest);
+        }
+      } else {
+        setDestination(tappedPoint);
+        void requestRoutePlan(currentOrigin, tappedPoint);
       }
     });
 
@@ -195,6 +268,7 @@ export function SunMap() {
           };
 
           if (isWithinLisbonBounds(coords)) {
+            setGpsOrigin(coords);
             setFallbackReason(null);
             if (!userMovedMapRef.current) {
               map.jumpTo({
@@ -241,6 +315,7 @@ export function SunMap() {
           mapLoaded,
         ]);
         if (cancelled) return;
+        packReadyRef.current = true;
 
         packInfoRef.current = packInfo;
         map.jumpTo({
@@ -276,14 +351,39 @@ export function SunMap() {
 
     return () => {
       cancelled = true;
+      packReadyRef.current = false;
       mapRef.current = null;
       if (refreshTimer !== null) {
         window.clearInterval(refreshTimer);
       }
       workerClient.terminate();
+      workerRef.current = null;
       map.remove();
+      mapRef.current = null;
     };
-  }, []);
+  }, [requestRoutePlan]);
+
+  // Keep active route line, Sunny Side cues, and endpoint pins synchronized on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const routeSource = map.getSource(ACTIVE_ROUTE_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    const cuesSource = map.getSource(SUNNY_SIDE_CUES_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    const endpointsSource = map.getSource(ROUTE_ENDPOINTS_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+
+    routeSource?.setData(buildActiveRouteGeoJson(activeCandidate));
+    cuesSource?.setData(buildSunnySideCuesGeoJson(activeCandidate));
+    endpointsSource?.setData(
+      buildRouteEndpointsGeoJson(effectiveOrigin, destination),
+    );
+  }, [activeCandidate, effectiveOrigin, destination, status.ready]);
 
   const activeSegmentState: StreetSegmentSunState | undefined =
     activeSegmentId !== null
@@ -299,17 +399,28 @@ export function SunMap() {
       />
 
       <header className="sun-map-hud">
-        <div className="sun-map-title">Sun Walk</div>
-        <div className="sun-map-legend" aria-live="polite">
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--sunlit" />
-            Sunlit {status.ready ? `(${status.sunlitCount})` : ''}
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--shade" />
-            Shade {status.ready ? `(${status.shadeCount})` : ''}
-          </span>
+        <div className="sun-map-hud-row">
+          <div className="sun-map-title">Sun Walk</div>
+          <div className="sun-map-legend" aria-live="polite">
+            <span className="legend-item">
+              <span className="legend-swatch legend-swatch--sunlit" />
+              Sunlit {status.ready ? `(${status.sunlitCount})` : ''}
+            </span>
+            <span className="legend-item">
+              <span className="legend-swatch legend-swatch--shade" />
+              Shade {status.ready ? `(${status.shadeCount})` : ''}
+            </span>
+          </div>
         </div>
+
+        <RouteModeToolbar
+          pickMode={pickMode}
+          hasCustomOrigin={customOrigin !== null}
+          hasGpsOrigin={gpsOrigin !== null}
+          hasDestination={destination !== null}
+          onSelectPickMode={setPickMode}
+        />
+
         {status.ready && (
           <span className="sr-only" data-testid="sun-map-ready">
             Map ready
@@ -333,6 +444,12 @@ export function SunMap() {
         activeSegmentId={activeSegmentId}
         activeSegmentState={activeSegmentState}
         snapshotTimestampMs={status.timestampMs}
+      />
+
+      <RouteCandidatesTray
+        candidates={routePlan?.candidates ?? []}
+        selectedIndex={selectedCandidateIndex}
+        onSelectCandidate={setSelectedCandidateIndex}
       />
 
       <footer className="sun-map-footer">
