@@ -19,7 +19,6 @@ interface MapStatus {
   error: string | null;
   sunlitCount: number;
   shadeCount: number;
-  solarElevationDeg: number | null;
 }
 
 export function SunMap() {
@@ -29,7 +28,6 @@ export function SunMap() {
     error: null,
     sunlitCount: 0,
     shadeCount: 0,
-    solarElevationDeg: null,
   });
 
   useEffect(() => {
@@ -84,7 +82,6 @@ export function SunMap() {
           error: null,
           sunlitCount,
           shadeCount: snapshot.segments.length - sunlitCount,
-          solarElevationDeg: snapshot.solarElevationDeg,
         });
       });
     }

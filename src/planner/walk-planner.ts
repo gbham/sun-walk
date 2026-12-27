@@ -36,10 +36,6 @@ export interface CityPackInfo {
 
 export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
-  evaluateStreetSegment(
-    segmentId: number,
-    timestampMs: number,
-  ): StreetSegmentSunState;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
 }
 
@@ -100,22 +96,6 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
         segmentCount: pack.segmentCount,
         segments: segmentsGeometry,
       };
-    },
-
-    evaluateStreetSegment(
-      segmentId: number,
-      timestampMs: number,
-    ): StreetSegmentSunState {
-      if (segmentId < 0 || segmentId >= pack.segmentCount) {
-        throw new RangeError(`Unknown segmentId: ${segmentId}`);
-      }
-      const { azimuthDeg, elevationDeg } = computeSolarPosition(
-        timestampMs,
-        pack.center.lat,
-        pack.center.lon,
-      );
-      const binIndex = azimuthToBin(azimuthDeg, pack.azimuthBins);
-      return evaluateSegmentAtSolar(pack, segmentId, binIndex, elevationDeg);
     },
 
     evaluateSunMap(timestampMs: number): SunMapSnapshot {

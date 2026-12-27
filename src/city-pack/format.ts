@@ -6,7 +6,6 @@ export const SEGMENT_RECORD_BYTES = 12;
 export const DEFAULT_SAMPLE_HEIGHT_CM = 160;
 
 export const SEGMENT_FLAG_DUAL_SIDEWALKS = 1 << 0;
-export const SEGMENT_FLAG_STAIRS = 1 << 1;
 
 const COORD_SCALE = 1_000_000;
 const LENGTH_SCALE = 10; // decimeters
@@ -21,7 +20,6 @@ export interface StreetSegmentInput {
   endNode: number;
   lengthMeters: number;
   hasDualSidewalks: boolean;
-  isStairs?: boolean;
   leftHorizonDeg: readonly number[];
   rightHorizonDeg: readonly number[];
 }
@@ -40,7 +38,6 @@ export interface StreetSegmentGeometry {
   end: GeoPoint;
   lengthMeters: number;
   hasDualSidewalks: boolean;
-  isStairs: boolean;
 }
 
 export interface CityPack {
@@ -69,6 +66,19 @@ export function decodeHorizonByte(byte: number): number {
   return (byte / 255) * 90;
 }
 
+function computeCityPackByteLength(
+  nodeCount: number,
+  segmentCount: number,
+  azimuthBins: number,
+): number {
+  return (
+    CITY_PACK_HEADER_BYTES +
+    nodeCount * NODE_RECORD_BYTES +
+    segmentCount * SEGMENT_RECORD_BYTES +
+    segmentCount * 2 * azimuthBins
+  );
+}
+
 export function encodeCityPack(input: CityPackInput): ArrayBuffer {
   const { azimuthBins, center, nodes, segments } = input;
   const sampleHeightCm = input.sampleHeightCm ?? DEFAULT_SAMPLE_HEIGHT_CM;
@@ -77,11 +87,11 @@ export function encodeCityPack(input: CityPackInput): ArrayBuffer {
     throw new RangeError(`azimuthBins must be 1..65535, got ${azimuthBins}`);
   }
 
-  const nodesBytes = nodes.length * NODE_RECORD_BYTES;
-  const segmentsBytes = segments.length * SEGMENT_RECORD_BYTES;
-  const horizonsBytes = segments.length * 2 * azimuthBins;
-  const totalBytes =
-    CITY_PACK_HEADER_BYTES + nodesBytes + segmentsBytes + horizonsBytes;
+  const totalBytes = computeCityPackByteLength(
+    nodes.length,
+    segments.length,
+    azimuthBins,
+  );
 
   const buffer = new ArrayBuffer(totalBytes);
   const view = new DataView(buffer);
@@ -123,9 +133,7 @@ export function encodeCityPack(input: CityPackInput): ArrayBuffer {
         `Segment ${i} horizon arrays must each have ${azimuthBins} bins`,
       );
     }
-    const flags =
-      (seg.hasDualSidewalks ? SEGMENT_FLAG_DUAL_SIDEWALKS : 0) |
-      (seg.isStairs ? SEGMENT_FLAG_STAIRS : 0);
+    const flags = seg.hasDualSidewalks ? SEGMENT_FLAG_DUAL_SIDEWALKS : 0;
 
     view.setUint32(offset, seg.startNode, true);
     view.setUint32(offset + 4, seg.endNode, true);
@@ -185,11 +193,11 @@ export function decodeCityPack(buffer: ArrayBuffer): CityPack {
   };
   const sampleHeightCm = view.getUint16(24, true);
 
-  const expectedBytes =
-    CITY_PACK_HEADER_BYTES +
-    nodeCount * NODE_RECORD_BYTES +
-    segmentCount * SEGMENT_RECORD_BYTES +
-    segmentCount * 2 * azimuthBins;
+  const expectedBytes = computeCityPackByteLength(
+    nodeCount,
+    segmentCount,
+    azimuthBins,
+  );
 
   if (buffer.byteLength !== expectedBytes) {
     throw new Error(
@@ -261,7 +269,6 @@ export function extractSegmentGeometries(
       },
       lengthMeters: pack.segmentLengthDm[i] / LENGTH_SCALE,
       hasDualSidewalks: (flags & SEGMENT_FLAG_DUAL_SIDEWALKS) !== 0,
-      isStairs: (flags & SEGMENT_FLAG_STAIRS) !== 0,
     };
   }
   return result;

@@ -174,13 +174,13 @@ describe('Walk Planner seam', () => {
 
     const planner = createWalkPlanner(packBuffer);
 
-    expect(planner.evaluateStreetSegment(0, LISBON_MORNING_MS)).toEqual({
+    expect(planner.evaluateSunMap(LISBON_MORNING_MS).segments[0]).toEqual({
       segmentId: 0,
       sunlit: false,
       sunnySide: 'none',
     });
 
-    expect(planner.evaluateStreetSegment(0, LISBON_AFTERNOON_MS)).toEqual({
+    expect(planner.evaluateSunMap(LISBON_AFTERNOON_MS).segments[0]).toEqual({
       segmentId: 0,
       sunlit: true,
       sunnySide: 'both',

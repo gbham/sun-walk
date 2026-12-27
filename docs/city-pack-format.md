@@ -38,7 +38,7 @@ A City Pack (`*.swpk`) stores a pedestrian street graph and precomputed dual-sid
 - `lengthDm` (`uint16`): segment length in decimeters (`lengthMeters * 10`)
 - `flags` (`uint16`):
   - bit 0 (`0x0001`): `hasDualSidewalks` — set when left and right sidewalks carry distinct horizon profiles
-  - bit 1 (`0x0002`): `isStairs` — set for mapped stairs (`highway=steps`)
+  - bits 1–15: reserved (`0`)
 
 ## Horizon Profiles (`segmentCount * 2 * azimuthBins` bytes)
 
