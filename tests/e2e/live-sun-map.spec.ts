@@ -57,6 +57,37 @@ async function sampleMapCanvasColors(page: import('@playwright/test').Page) {
   });
 }
 
+async function expectLisbonStreetSegmentsRendered(
+  page: import('@playwright/test').Page,
+) {
+  await expect
+    .poll(async () => {
+      const sample = await sampleMapCanvasColors(page);
+      return sample.amberPixels > 50 && sample.slatePixels > 50;
+    })
+    .toBe(true);
+}
+
+async function expectTapUpdatesActiveStreetSegment(
+  page: import('@playwright/test').Page,
+) {
+  await page.getByRole('button', { name: /field debug/i }).click();
+  const initialLabel = await page.getByTestId('active-segment-id').innerText();
+
+  const canvas = page.locator('canvas.maplibregl-canvas');
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+
+  // Tap a distant street near the upper-left quadrant so the active Street Segment changes
+  await page.mouse.click(
+    box!.x + box!.width * 0.2,
+    box!.y + box!.height * 0.35,
+  );
+  await expect(page.getByTestId('active-segment-id')).not.toHaveText(
+    initialLabel,
+  );
+}
+
 test.describe('PWA UI seam', () => {
   test('renders amber Sunlit and slate Shade Street Segments with required attribution and zero GPS leaks', async ({
     context,
@@ -178,26 +209,14 @@ test.describe('PWA UI seam', () => {
     await expect(notice).toContainText(/outside Lisbon/i);
 
     // Map remains centred on central Lisbon with both Sunlit and Shade Street Segments visible
-    await expect
-      .poll(async () => {
-        const sample = await sampleMapCanvasColors(page);
-        return sample.amberPixels > 50 && sample.slatePixels > 50;
-      })
-      .toBe(true);
+    await expectLisbonStreetSegmentsRendered(page);
 
     // Dismiss the notice and confirm it disappears while map stays interactive
     await notice.getByRole('button', { name: /dismiss/i }).click();
     await expect(notice).toBeHidden();
 
-    // Tap the map after dismissal to confirm interactive Street Segment selection works
-    const canvas = page.locator('canvas.maplibregl-canvas');
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    await page.mouse.click(box!.x + box!.width * 0.5, box!.y + box!.height * 0.5);
-    await page.getByRole('button', { name: /field debug/i }).click();
-    await expect(page.getByTestId('active-segment-id')).toContainText(
-      /Street Segment #\d+/,
-    );
+    // Tap a distant street after dismissal to confirm interactive Street Segment selection works
+    await expectTapUpdatesActiveStreetSegment(page);
 
     // Verify zero outbound requests carry the visitor's out-of-Lisbon GPS coordinates
     const forbiddenSubstrings = [
@@ -238,15 +257,13 @@ test.describe('PWA UI seam', () => {
     await expect(notice).toContainText(/location permission denied/i);
 
     // Map remains centred on central Lisbon with both Sunlit and Shade Street Segments visible
-    await expect
-      .poll(async () => {
-        const sample = await sampleMapCanvasColors(page);
-        return sample.amberPixels > 50 && sample.slatePixels > 50;
-      })
-      .toBe(true);
+    await expectLisbonStreetSegmentsRendered(page);
 
     await notice.getByRole('button', { name: /dismiss/i }).click();
     await expect(notice).toBeHidden();
+
+    // Tap a distant street after dismissal to confirm interactive Street Segment selection works
+    await expectTapUpdatesActiveStreetSegment(page);
   });
 
   test('copies the active Street Segment ID, timestamp, and observed sun/shade note to the clipboard via field debug', async ({

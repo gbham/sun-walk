@@ -26,15 +26,17 @@ export function isWithinLisbonBounds(point: GeoPoint): boolean {
   );
 }
 
+const FALLBACK_PREFIX: Record<LocationFallbackReason, string> = {
+  'out-of-lisbon': 'You appear to be outside Lisbon.',
+  'permission-denied': 'Location permission denied.',
+  unavailable: 'Location unavailable.',
+};
+
+const FALLBACK_SUFFIX =
+  'Exploring central Lisbon — tap the map to inspect Street Segments and plan Sun Walks.';
+
 export function getLocationFallbackMessage(
   reason: LocationFallbackReason,
 ): string {
-  switch (reason) {
-    case 'out-of-lisbon':
-      return 'You appear to be outside Lisbon. Exploring central Lisbon — tap the map to inspect Street Segments and plan Sun Walks.';
-    case 'permission-denied':
-      return 'Location permission denied. Exploring central Lisbon — tap the map to inspect Street Segments and plan Sun Walks.';
-    case 'unavailable':
-      return 'Location unavailable. Exploring central Lisbon — tap the map to inspect Street Segments and plan Sun Walks.';
-  }
+  return `${FALLBACK_PREFIX[reason]} ${FALLBACK_SUFFIX}`;
 }

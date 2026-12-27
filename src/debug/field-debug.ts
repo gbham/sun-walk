@@ -11,6 +11,10 @@ export interface FieldDebugEntry {
   modelState?: StreetSegmentSunState;
 }
 
+export function formatModelSunState(state: StreetSegmentSunState): string {
+  return state.sunlit ? `Sunlit (${state.sunnySide})` : 'Shade';
+}
+
 export function formatFieldDebugLog(entry: FieldDebugEntry): string {
   const timestampIso = new Date(entry.timestampMs).toISOString();
   const observedLabel = entry.observedState === 'sunlit' ? 'Sunlit' : 'Shade';
@@ -25,10 +29,7 @@ export function formatFieldDebugLog(entry: FieldDebugEntry): string {
   ];
 
   if (entry.modelState) {
-    const modelLabel = entry.modelState.sunlit
-      ? `Sunlit (${entry.modelState.sunnySide})`
-      : 'Shade';
-    lines.push(`Model: ${modelLabel}`);
+    lines.push(`Model: ${formatModelSunState(entry.modelState)}`);
   }
 
   lines.push(observedLine);
