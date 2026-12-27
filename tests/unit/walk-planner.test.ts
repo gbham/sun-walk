@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   encodeCityPack,
@@ -238,6 +242,195 @@ describe('Walk Planner seam', () => {
         { segmentId: 0, sunlit: true, sunnySide: 'left' },
         { segmentId: 1, sunlit: false, sunnySide: 'none' },
       ]);
+    }
+  });
+
+  it('round-trips per-segment elevation gain/loss, mapped stairs, and bundled place gazetteer', () => {
+    const packBuffer = encodeCityPack({
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.711, lon: -9.137 },
+        { lat: 38.712, lon: -9.137 },
+        { lat: 38.712, lon: -9.136 },
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 110,
+          hasDualSidewalks: true,
+          isStairs: false,
+          elevationGainMeters: 8.5,
+          elevationLossMeters: 1.2,
+          leftHorizonDeg: uniformHorizons(72, 10),
+          rightHorizonDeg: uniformHorizons(72, 40),
+        },
+        {
+          startNode: 1,
+          endNode: 2,
+          lengthMeters: 45,
+          hasDualSidewalks: false,
+          isStairs: true,
+          elevationGainMeters: 14.3,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 65),
+          rightHorizonDeg: uniformHorizons(72, 65),
+        },
+      ],
+      places: [
+        {
+          name: 'Miradouro de Santa Luzia',
+          category: 'miradouro',
+          lat: 38.7118,
+          lon: -9.1303,
+        },
+        {
+          name: 'Praça do Comércio',
+          category: 'square',
+          lat: 38.7078,
+          lon: -9.1366,
+        },
+        {
+          name: 'Baixa-Chiado',
+          category: 'transit',
+          lat: 38.7106,
+          lon: -9.1401,
+        },
+      ],
+    });
+
+    const planner = createWalkPlanner(packBuffer);
+    const info = planner.getPackInfo();
+
+    expect(info.version).toBe(2);
+    expect(info.segments[0]).toMatchObject({
+      segmentId: 0,
+      hasDualSidewalks: true,
+      isStairs: false,
+      elevationGainMeters: 8.5,
+      elevationLossMeters: 1.2,
+    });
+    expect(info.segments[1]).toMatchObject({
+      segmentId: 1,
+      hasDualSidewalks: false,
+      isStairs: true,
+      elevationGainMeters: 14.3,
+      elevationLossMeters: 0,
+    });
+    expect(info.places).toEqual([
+      {
+        name: 'Miradouro de Santa Luzia',
+        category: 'miradouro',
+        lat: 38.7118,
+        lon: -9.1303,
+      },
+      {
+        name: 'Praça do Comércio',
+        category: 'square',
+        lat: 38.7078,
+        lon: -9.1366,
+      },
+      {
+        name: 'Baixa-Chiado',
+        category: 'transit',
+        lat: 38.7106,
+        lon: -9.1401,
+      },
+    ]);
+  });
+
+  it('loads a binary City Pack built by the offline Python CLI and reproduces Sunlit, Shade, and Sunny Side', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sun-walk-pack-'));
+    try {
+      const fixturePath = resolve(
+        process.cwd(),
+        'tests/fixtures/synthetic_lisbon_district.json',
+      );
+      const outputPath = join(tempDir, 'synthetic-lisbon.swpk');
+
+      execFileSync(
+        'python3',
+        [
+          '-m',
+          'city_pack_builder',
+          '--input',
+          fixturePath,
+          '--output',
+          outputPath,
+        ],
+        { cwd: process.cwd(), stdio: 'pipe' },
+      );
+
+      const fileBytes = readFileSync(outputPath);
+      const packBuffer = fileBytes.buffer.slice(
+        fileBytes.byteOffset,
+        fileBytes.byteOffset + fileBytes.byteLength,
+      );
+
+      // Verify direct Walk Planner seam
+      const planner = createWalkPlanner(packBuffer);
+      const info = planner.getPackInfo();
+
+      expect(info.version).toBe(2);
+      expect(info.sampleHeightCm).toBe(160);
+      expect(info.segmentCount).toBe(4);
+      expect(info.segments[3].isStairs).toBe(true);
+      expect(info.segments[3].elevationGainMeters).toBeCloseTo(12.0, 0);
+      expect(info.segments[3].elevationLossMeters).toBe(0);
+      expect(info.places.map((p) => p.category)).toEqual([
+        'street',
+        'square',
+        'transit',
+        'landmark',
+        'miradouro',
+      ]);
+      expect(info.places[4].name).toBe('Miradouro de Santa Luzia');
+
+      // Morning ESE sun (~24 deg elevation):
+      // - Seg 0 (tree-lined avenue, vegetation dropped): Sunlit on both sidewalks
+      // - Seg 1 (wide avenue with East building): Sunny Side is left (West) sidewalk
+      // - Seg 2 (deep narrow canyon): Shade
+      const morning = planner.evaluateSunMap(LISBON_MORNING_MS);
+      expect(morning.segments[0]).toEqual({
+        segmentId: 0,
+        sunlit: true,
+        sunnySide: 'both',
+      });
+      expect(morning.segments[1]).toEqual({
+        segmentId: 1,
+        sunlit: true,
+        sunnySide: 'left',
+      });
+      expect(morning.segments[2]).toEqual({
+        segmentId: 2,
+        sunlit: false,
+        sunnySide: 'none',
+      });
+
+      // Afternoon WSW sun (~24 deg elevation): Seg 1 is open to the west => both sidewalks Sunlit
+      const afternoon = planner.evaluateSunMap(LISBON_AFTERNOON_MS);
+      expect(afternoon.segments[1]).toEqual({
+        segmentId: 1,
+        sunlit: true,
+        sunnySide: 'both',
+      });
+      expect(afternoon.segments[2]).toEqual({
+        segmentId: 2,
+        sunlit: false,
+        sunnySide: 'none',
+      });
+
+      // Verify Web Worker protocol handler loads the Python-built pack without errors
+      const handleMessage = createPlannerWorkerHandler();
+      const loaded = handleMessage({ id: 1, type: 'load-pack', packBuffer });
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok && loaded.type === 'pack-loaded') {
+        expect(loaded.packInfo.places).toHaveLength(5);
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });
