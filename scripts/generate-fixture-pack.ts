@@ -137,8 +137,14 @@ const packBuffer = encodeCityPack({
     {
       name: 'Miradouro de Santa Luzia',
       category: 'miradouro',
-      lat: 38.7118,
-      lon: -9.1303,
+      lat: 38.7122,
+      lon: -9.1357,
+    },
+    {
+      name: 'Largo de São Domingos',
+      category: 'square',
+      lat: 38.7132,
+      lon: -9.1387,
     },
   ],
 });

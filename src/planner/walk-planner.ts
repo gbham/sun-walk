@@ -14,6 +14,15 @@ import {
   type SunnySide,
 } from './segment-sun';
 import {
+  searchPlacesInGazetteer,
+  suggestSunlitPlacesInPack,
+  type PlaceSearchRequest,
+  type PlaceSearchResult,
+  type SuggestionPlaceCategory,
+  type SunlitPlaceSuggestion,
+  type SunlitSuggestionsRequest,
+} from './place-search';
+import {
   buildRoutingGraph,
   planSunnyRoutesOnGraph,
   type SunnyRouteCandidate,
@@ -25,6 +34,11 @@ import {
 
 export {
   MIN_SUNLIT_ELEVATION_DEG,
+  type PlaceSearchRequest,
+  type PlaceSearchResult,
+  type SuggestionPlaceCategory,
+  type SunlitPlaceSuggestion,
+  type SunlitSuggestionsRequest,
   type StreetSegmentSunState,
   type SunnySide,
   type SunnyRouteCandidate,
@@ -55,6 +69,10 @@ export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
   planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
+  searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[];
+  suggestSunlitPlaces(
+    request: SunlitSuggestionsRequest,
+  ): SunlitPlaceSuggestion[];
 }
 
 export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
@@ -97,6 +115,16 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
 
     planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan {
       return planSunnyRoutesOnGraph(routingGraph, request);
+    },
+
+    searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[] {
+      return searchPlacesInGazetteer(pack.places, request);
+    },
+
+    suggestSunlitPlaces(
+      request: SunlitSuggestionsRequest,
+    ): SunlitPlaceSuggestion[] {
+      return suggestSunlitPlacesInPack(pack, segmentsGeometry, request);
     },
   };
 }

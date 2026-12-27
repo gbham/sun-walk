@@ -23,8 +23,10 @@ import {
 } from '../map/sun-map-style';
 import type {
   CityPackInfo,
+  PlaceSearchResult,
   StreetSegmentSunState,
   SunMapSnapshot,
+  SunlitPlaceSuggestion,
   SunnyRouteCandidate,
   SunnyRoutePlan,
 } from '../planner/walk-planner';
@@ -34,6 +36,7 @@ import {
 } from '../planner/worker-client';
 import { FieldDebugPanel } from './FieldDebugPanel';
 import { LocationFallbackNotice } from './LocationFallbackNotice';
+import { PlaceSearchSheet, type SelectedPlace } from './PlaceSearchSheet';
 import {
   RouteCandidatesTray,
   RouteModeToolbar,
@@ -95,10 +98,20 @@ export function SunMap() {
 
   const [gpsOrigin, setGpsOrigin] = useState<GeoPoint | null>(null);
   const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
+  const [originPlaceName, setOriginPlaceName] = useState<string | null>(null);
   const [destination, setDestination] = useState<GeoPoint | null>(null);
+  const [destinationPlaceName, setDestinationPlaceName] = useState<
+    string | null
+  >(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
   const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
+  const [searchTarget, setSearchTarget] = useState<PickMode | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
+  const [sunlitSuggestions, setSunlitSuggestions] = useState<
+    SunlitPlaceSuggestion[]
+  >([]);
 
   const effectiveOrigin = customOrigin ?? gpsOrigin;
   const activeCandidate: SunnyRouteCandidate | null =
@@ -209,12 +222,14 @@ export function SunMap() {
 
       if (currentMode === 'origin' || !currentOrigin) {
         setCustomOrigin(tappedPoint);
+        setOriginPlaceName(null);
         setPickMode('destination');
         if (currentDest) {
           void requestRoutePlan(tappedPoint, currentDest);
         }
       } else {
         setDestination(tappedPoint);
+        setDestinationPlaceName(null);
         void requestRoutePlan(currentOrigin, tappedPoint);
       }
     });
@@ -385,6 +400,80 @@ export function SunMap() {
     );
   }, [activeCandidate, effectiveOrigin, destination, status.ready]);
 
+  useEffect(() => {
+    if (!searchTarget || !packReadyRef.current) return;
+    const worker = workerRef.current;
+    const packInfo = packInfoRef.current;
+    if (!worker || !packInfo) return;
+
+    let cancelled = false;
+    const near = effectiveOrigin ?? packInfo.center;
+    const trimmed = searchQuery.trim();
+
+    if (trimmed.length > 0) {
+      void worker
+        .searchPlaces({ query: trimmed, near })
+        .then((results) => {
+          if (!cancelled) setSearchResults(results);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        });
+    } else {
+      setSearchResults([]);
+      if (searchTarget === 'destination') {
+        void worker
+          .suggestSunlitPlaces({ near, timestampMs: Date.now() })
+          .then((suggestions) => {
+            if (!cancelled) setSunlitSuggestions(suggestions);
+          })
+          .catch(() => {
+            if (!cancelled) setSunlitSuggestions([]);
+          });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchTarget, searchQuery, effectiveOrigin, status.ready]);
+
+  const handleOpenSearch = useCallback((target: PickMode) => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchTarget(target);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    setSearchTarget(null);
+    setSearchQuery('');
+  }, []);
+
+  const handleSelectPlace = useCallback(
+    (place: SelectedPlace) => {
+      const point: GeoPoint = { lat: place.lat, lon: place.lon };
+      if (searchTarget === 'origin') {
+        setCustomOrigin(point);
+        setOriginPlaceName(place.name);
+        setPickMode('destination');
+        if (destination) {
+          void requestRoutePlan(point, destination);
+        }
+      } else if (searchTarget === 'destination') {
+        setDestination(point);
+        setDestinationPlaceName(place.name);
+        if (effectiveOrigin) {
+          void requestRoutePlan(effectiveOrigin, point);
+        } else {
+          setPickMode('origin');
+        }
+      }
+      setSearchTarget(null);
+      setSearchQuery('');
+    },
+    [searchTarget, destination, effectiveOrigin, requestRoutePlan],
+  );
+
   const activeSegmentState: StreetSegmentSunState | undefined =
     activeSegmentId !== null
       ? snapshotRef.current?.segments[activeSegmentId]
@@ -418,7 +507,10 @@ export function SunMap() {
           hasCustomOrigin={customOrigin !== null}
           hasGpsOrigin={gpsOrigin !== null}
           hasDestination={destination !== null}
+          originPlaceName={originPlaceName}
+          destinationPlaceName={destinationPlaceName}
           onSelectPickMode={setPickMode}
+          onOpenSearch={handleOpenSearch}
         />
 
         {status.ready && (
@@ -451,6 +543,18 @@ export function SunMap() {
         selectedIndex={selectedCandidateIndex}
         onSelectCandidate={setSelectedCandidateIndex}
       />
+
+      {searchTarget !== null && (
+        <PlaceSearchSheet
+          target={searchTarget}
+          query={searchQuery}
+          results={searchResults}
+          suggestions={sunlitSuggestions}
+          onQueryChange={setSearchQuery}
+          onSelectPlace={handleSelectPlace}
+          onClose={handleCloseSearch}
+        />
+      )}
 
       <footer className="sun-map-footer">
         <span>Direção-Geral do Território (CC BY 4.0)</span>

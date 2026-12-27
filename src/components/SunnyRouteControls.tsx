@@ -22,7 +22,10 @@ interface RouteModeToolbarProps {
   hasCustomOrigin: boolean;
   hasGpsOrigin: boolean;
   hasDestination: boolean;
+  originPlaceName: string | null;
+  destinationPlaceName: string | null;
   onSelectPickMode: (mode: PickMode) => void;
+  onOpenSearch: (target: PickMode) => void;
 }
 
 export function RouteModeToolbar({
@@ -30,36 +33,65 @@ export function RouteModeToolbar({
   hasCustomOrigin,
   hasGpsOrigin,
   hasDestination,
+  originPlaceName,
+  destinationPlaceName,
   onSelectPickMode,
+  onOpenSearch,
 }: RouteModeToolbarProps) {
-  const originLabel = hasCustomOrigin
-    ? 'Origin: Map pin'
-    : hasGpsOrigin
-      ? 'Origin: Live GPS'
-      : 'Origin: Tap map';
+  const originLabel = originPlaceName
+    ? `Origin: ${originPlaceName}`
+    : hasCustomOrigin
+      ? 'Origin: Map pin'
+      : hasGpsOrigin
+        ? 'Origin: Live GPS'
+        : 'Origin: Tap map';
 
-  const destinationLabel = hasDestination ? 'Dest: Map pin' : 'Dest: Tap map';
+  const destinationLabel = destinationPlaceName
+    ? `Dest: ${destinationPlaceName}`
+    : hasDestination
+      ? 'Dest: Map pin'
+      : 'Dest: Tap map';
 
   return (
-    <div className="route-controls" role="toolbar" aria-label="Route controls">
-      <button
-        type="button"
-        className={`route-mode-btn ${pickMode === 'origin' ? 'route-mode-btn--active' : ''}`}
-        data-testid="origin-mode-button"
-        aria-pressed={pickMode === 'origin'}
-        onClick={() => onSelectPickMode('origin')}
-      >
-        {originLabel}
-      </button>
-      <button
-        type="button"
-        className={`route-mode-btn ${pickMode === 'destination' ? 'route-mode-btn--active' : ''}`}
-        data-testid="destination-mode-button"
-        aria-pressed={pickMode === 'destination'}
-        onClick={() => onSelectPickMode('destination')}
-      >
-        {destinationLabel}
-      </button>
+    <div className="route-controls-group">
+      <div className="route-controls" role="toolbar" aria-label="Route controls">
+        <button
+          type="button"
+          className={`route-mode-btn ${pickMode === 'origin' ? 'route-mode-btn--active' : ''}`}
+          data-testid="origin-mode-button"
+          aria-pressed={pickMode === 'origin'}
+          onClick={() => onSelectPickMode('origin')}
+        >
+          {originLabel}
+        </button>
+        <button
+          type="button"
+          className={`route-mode-btn ${pickMode === 'destination' ? 'route-mode-btn--active' : ''}`}
+          data-testid="destination-mode-button"
+          aria-pressed={pickMode === 'destination'}
+          onClick={() => onSelectPickMode('destination')}
+        >
+          {destinationLabel}
+        </button>
+      </div>
+      <div className="place-search-triggers">
+        <button
+          type="button"
+          className="place-search-trigger"
+          data-testid="open-destination-search"
+          onClick={() => onOpenSearch('destination')}
+        >
+          Search destination…
+        </button>
+        <button
+          type="button"
+          className="place-search-origin-btn"
+          data-testid="open-origin-search"
+          onClick={() => onOpenSearch('origin')}
+        >
+          Search origin
+        </button>
+      </div>
     </div>
   );
 }
