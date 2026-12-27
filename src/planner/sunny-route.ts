@@ -207,7 +207,9 @@ export function shadeStretchPenalty(
   return shadeWeight * minutes * minutes * 60;
 }
 
-function popMinState(queue: SearchState[]): SearchState | undefined {
+export function popMinCostState<T extends { cost: number }>(
+  queue: T[],
+): T | undefined {
   if (queue.length === 0) return undefined;
   let minIdx = 0;
   for (let i = 1; i < queue.length; i++) {
@@ -259,7 +261,7 @@ function searchRoute(
   const MAX_LABELS_PER_NODE = 24;
 
   while (queue.length > 0) {
-    const current = popMinState(queue)!;
+    const current = popMinCostState(queue)!;
     if (current.node === destinationNode) {
       return current;
     }
@@ -368,28 +370,29 @@ function searchRoute(
   return null;
 }
 
-type RawCandidate = Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'>;
+export interface SegmentTraversal {
+  fromNode: number;
+  toNode: number;
+  segmentId: number;
+}
 
-function materializeCandidate(
+export interface EvaluatedWalkMetrics {
+  durationSeconds: number;
+  distanceMeters: number;
+  sunlitPercent: number;
+  longestShadeStretchSeconds: number;
+  sunnySideCueCount: number;
+  steps: SunnyRouteStep[];
+}
+
+export function evaluateWalkTraversals(
   graph: RoutingGraph,
-  goalState: SearchState,
+  traversals: readonly SegmentTraversal[],
   departureTimestampMs: number,
   solarCache: MinuteSolarCache,
-): RawCandidate {
+  forcedEndpointLegCount = 0,
+): EvaluatedWalkMetrics {
   const { pack, segments } = graph;
-  const reversed: Array<{ fromNode: number; toNode: number; segmentId: number }> =
-    [];
-  let cursor: SearchState | null = goalState;
-  while (cursor && cursor.parent) {
-    reversed.push({
-      fromNode: cursor.parent.node,
-      toNode: cursor.node,
-      segmentId: cursor.viaSegmentId,
-    });
-    cursor = cursor.parent;
-  }
-  reversed.reverse();
-
   const steps: SunnyRouteStep[] = [];
   let elapsedSeconds = 0;
   let distanceMeters = 0;
@@ -398,7 +401,7 @@ function materializeCandidate(
   let longestShadeStretchSeconds = 0;
   let sunnySideCueCount = 0;
 
-  for (const raw of reversed) {
+  for (const raw of traversals) {
     const geom = segments[raw.segmentId];
     const durationSeconds = geom.lengthMeters / WALKING_SPEED_MPS;
     const arrivalTimestampMs = departureTimestampMs + elapsedSeconds * 1000;
@@ -454,12 +457,20 @@ function materializeCandidate(
     distanceMeters += geom.lengthMeters;
   }
 
-  // Mark initial and final unbroken Shade stretches as Endpoint Legs
-  for (let i = 0; i < steps.length && !steps[i].sunlit; i++) {
-    steps[i].isEndpointLeg = true;
-  }
-  for (let i = steps.length - 1; i >= 0 && !steps[i].sunlit; i--) {
-    steps[i].isEndpointLeg = true;
+  if (forcedEndpointLegCount > 0) {
+    const count = Math.min(forcedEndpointLegCount, steps.length);
+    for (let i = 0; i < count; i++) {
+      steps[i].isEndpointLeg = true;
+      steps[steps.length - 1 - i].isEndpointLeg = true;
+    }
+  } else {
+    // Mark initial and final unbroken Shade stretches as Endpoint Legs
+    for (let i = 0; i < steps.length && !steps[i].sunlit; i++) {
+      steps[i].isEndpointLeg = true;
+    }
+    for (let i = steps.length - 1; i >= 0 && !steps[i].sunlit; i--) {
+      steps[i].isEndpointLeg = true;
+    }
   }
 
   const sunlitPercent =
@@ -475,6 +486,34 @@ function materializeCandidate(
     sunnySideCueCount,
     steps,
   };
+}
+
+type RawCandidate = EvaluatedWalkMetrics;
+
+function materializeCandidate(
+  graph: RoutingGraph,
+  goalState: SearchState,
+  departureTimestampMs: number,
+  solarCache: MinuteSolarCache,
+): RawCandidate {
+  const reversed: SegmentTraversal[] = [];
+  let cursor: SearchState | null = goalState;
+  while (cursor && cursor.parent) {
+    reversed.push({
+      fromNode: cursor.parent.node,
+      toNode: cursor.node,
+      segmentId: cursor.viaSegmentId,
+    });
+    cursor = cursor.parent;
+  }
+  reversed.reverse();
+
+  return evaluateWalkTraversals(
+    graph,
+    reversed,
+    departureTimestampMs,
+    solarCache,
+  );
 }
 
 function routeSignature(steps: readonly SunnyRouteStep[]): string {

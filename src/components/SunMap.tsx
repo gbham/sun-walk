@@ -128,17 +128,20 @@ export function SunMap() {
     activeLoopMinutes,
   };
 
-  const requestRoutePlan = useCallback(
-    async (origin: GeoPoint, dest: GeoPoint) => {
+  const runWorkerPlan = useCallback(
+    async (
+      execute: (
+        worker: PlannerWorkerClient,
+      ) => Promise<
+        | { kind: 'sunny-route'; plan: SunnyRoutePlan }
+        | { kind: 'sun-loop'; plan: SunLoopPlan }
+      >,
+    ) => {
       const worker = workerRef.current;
       if (!worker || !packReadyRef.current) return;
       try {
-        const plan = await worker.planSunnyRoutes({
-          origin,
-          destination: dest,
-          departureTimestampMs: Date.now(),
-        });
-        setWalkPlan({ kind: 'sunny-route', plan });
+        const nextPlan = await execute(worker);
+        setWalkPlan(nextPlan);
         setSelectedCandidateIndex(0);
       } catch (err) {
         setStatus((prev) => ({
@@ -150,26 +153,30 @@ export function SunMap() {
     [],
   );
 
+  const requestRoutePlan = useCallback(
+    (origin: GeoPoint, dest: GeoPoint) =>
+      runWorkerPlan(async (worker) => ({
+        kind: 'sunny-route',
+        plan: await worker.planSunnyRoutes({
+          origin,
+          destination: dest,
+          departureTimestampMs: Date.now(),
+        }),
+      })),
+    [runWorkerPlan],
+  );
+
   const requestSunLoopPlan = useCallback(
-    async (origin: GeoPoint, targetDurationMinutes: SunLoopDurationMinutes) => {
-      const worker = workerRef.current;
-      if (!worker || !packReadyRef.current) return;
-      try {
-        const plan = await worker.planSunLoops({
+    (origin: GeoPoint, targetDurationMinutes: SunLoopDurationMinutes) =>
+      runWorkerPlan(async (worker) => ({
+        kind: 'sun-loop',
+        plan: await worker.planSunLoops({
           origin,
           targetDurationMinutes,
           departureTimestampMs: Date.now(),
-        });
-        setWalkPlan({ kind: 'sun-loop', plan });
-        setSelectedCandidateIndex(0);
-      } catch (err) {
-        setStatus((prev) => ({
-          ...prev,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-      }
-    },
-    [],
+        }),
+      })),
+    [runWorkerPlan],
   );
 
   const handleSelectLoopPreset = useCallback(
