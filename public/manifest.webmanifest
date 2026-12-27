@@ -1,0 +1,9 @@
+{
+  "name": "Sun Walk",
+  "short_name": "Sun Walk",
+  "description": "Plan pedestrian walks through direct sunlight.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f2f0ec",
+  "theme_color": "#f2f0ec"
+}
