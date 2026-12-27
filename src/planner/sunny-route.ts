@@ -10,15 +10,23 @@ import {
   hasSunnySideCue,
   type SunnySide,
 } from './segment-sun';
+import {
+  computeDirectedSegmentMetrics,
+  computeTerrainPenaltySeconds,
+  isSegmentAllowed,
+  WALKING_SPEED_KMH,
+  WALKING_SPEED_MPS,
+  type DirectedSegmentMetrics,
+  type WalkPreferences,
+} from './terrain-pace';
 
-export const WALKING_SPEED_KMH = 4.5;
-export const WALKING_SPEED_MPS = WALKING_SPEED_KMH / 3.6; // 1.25 m/s
+export { WALKING_SPEED_KMH, WALKING_SPEED_MPS, type WalkPreferences };
 export const CROSSING_FORGIVENESS_SECONDS = 30;
 const ENDPOINT_LEG_PENALTY_FACTOR = 1.5;
 
 export type SunnyRouteProfile = 'balanced' | 'sunnier' | 'max-sun';
 
-export interface SunnyRouteRequest {
+export interface SunnyRouteRequest extends WalkPreferences {
   origin: GeoPoint;
   destination: GeoPoint;
   departureTimestampMs: number;
@@ -34,6 +42,7 @@ export interface SunnyRouteStep {
   segmentEnd: GeoPoint;
   lengthMeters: number;
   durationSeconds: number;
+  isStairs: boolean;
   arrivalTimestampMs: number;
   sunlit: boolean;
   sunnySide: SunnySide;
@@ -62,11 +71,9 @@ export interface SunnyRoutePlan {
   candidates: SunnyRouteCandidate[];
 }
 
-interface AdjacentSegment {
+interface AdjacentSegment extends DirectedSegmentMetrics {
   segmentId: number;
   toNode: number;
-  lengthMeters: number;
-  durationSeconds: number;
 }
 
 export interface RoutingGraph {
@@ -88,19 +95,16 @@ export function buildRoutingGraph(
     const geom = segments[i];
     const startNode = pack.segmentStartNode[i];
     const endNode = pack.segmentEndNode[i];
-    const durationSeconds = geom.lengthMeters / WALKING_SPEED_MPS;
 
     adjacency[startNode].push({
       segmentId: i,
       toNode: endNode,
-      lengthMeters: geom.lengthMeters,
-      durationSeconds,
+      ...computeDirectedSegmentMetrics(geom, 'forward'),
     });
     adjacency[endNode].push({
       segmentId: i,
       toNode: startNode,
-      lengthMeters: geom.lengthMeters,
-      durationSeconds,
+      ...computeDirectedSegmentMetrics(geom, 'reverse'),
     });
   }
 
@@ -165,11 +169,14 @@ function isNodeInShade(
   nodeId: number,
   timestampMs: number,
   solarCache: MinuteSolarCache,
+  preferences: WalkPreferences,
 ): boolean {
   const incident = graph.adjacency[nodeId];
-  if (incident.length === 0) return false;
+  let checkedAllowed = false;
   const solar = solarCache.getSolar(timestampMs);
   for (const segment of incident) {
+    if (!isSegmentAllowed(segment, preferences)) continue;
+    checkedAllowed = true;
     const sunState = evaluateSegmentAtSolar(
       graph.pack,
       segment.segmentId,
@@ -180,7 +187,7 @@ function isNodeInShade(
       return false;
     }
   }
-  return true;
+  return checkedAllowed;
 }
 
 interface SearchState {
@@ -225,6 +232,7 @@ function searchRoute(
   departureTimestampMs: number,
   shadeWeight: number,
   solarCache: MinuteSolarCache,
+  preferences: WalkPreferences,
   penalizedSegments?: ReadonlySet<number>,
 ): SearchState | null {
   const { pack, adjacency } = graph;
@@ -239,6 +247,7 @@ function searchRoute(
     originNode,
     departureTimestampMs,
     solarCache,
+    preferences,
   );
 
   const startState: SearchState = {
@@ -264,6 +273,8 @@ function searchRoute(
     for (const segment of adjacency[current.node]) {
       // Avoid immediate U-turn onto the same Street Segment
       if (segment.segmentId === current.viaSegmentId) continue;
+      // Hard-exclude disallowed segments (e.g. mapped stairs when toggle is active)
+      if (!isSegmentAllowed(segment, preferences)) continue;
 
       const arrivalMs = departureTimestampMs + current.elapsedSeconds * 1000;
       const solar = solarCache.getSolar(arrivalMs);
@@ -284,7 +295,13 @@ function searchRoute(
       if (!sunState.sunlit) {
         const enteringShadedDestination =
           segment.toNode === destinationNode &&
-          isNodeInShade(graph, destinationNode, arrivalMs, solarCache);
+          isNodeInShade(
+            graph,
+            destinationNode,
+            arrivalMs,
+            solarCache,
+            preferences,
+          );
         const isEndpointShade =
           !current.hasReachedSun || enteringShadedDestination;
 
@@ -300,12 +317,14 @@ function searchRoute(
         }
       }
 
+      const terrainPenalty = computeTerrainPenaltySeconds(segment, preferences);
       const overlapMultiplier =
         penalizedSegments && penalizedSegments.has(segment.segmentId) ? 3.0 : 1;
 
       const nextCost =
         current.cost +
-        (segment.durationSeconds + shadeDelta) * overlapMultiplier;
+        (segment.durationSeconds + terrainPenalty + shadeDelta) *
+          overlapMultiplier;
 
       const existingLabels = labelsPerNode[segment.toNode];
       let dominated = false;
@@ -365,13 +384,16 @@ function searchRoute(
   return null;
 }
 
-type RawCandidate = Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'>;
+type RawCandidate = Omit<SunnyRouteCandidate, 'id' | 'profile' | 'label'> & {
+  terrainPenaltySeconds: number;
+};
 
 function materializeCandidate(
   graph: RoutingGraph,
   goalState: SearchState,
   departureTimestampMs: number,
   solarCache: MinuteSolarCache,
+  preferences: WalkPreferences,
 ): RawCandidate {
   const { pack, segments } = graph;
   const reversed: Array<{ fromNode: number; toNode: number; segmentId: number }> =
@@ -390,6 +412,7 @@ function materializeCandidate(
   const steps: SunnyRouteStep[] = [];
   let elapsedSeconds = 0;
   let distanceMeters = 0;
+  let terrainPenaltySeconds = 0;
   let sunlitSeconds = 0;
   let currentShadeSeconds = 0;
   let longestShadeStretchSeconds = 0;
@@ -397,7 +420,18 @@ function materializeCandidate(
 
   for (const raw of reversed) {
     const geom = segments[raw.segmentId];
-    const durationSeconds = geom.lengthMeters / WALKING_SPEED_MPS;
+    const directed = graph.adjacency[raw.fromNode].find(
+      (adj) => adj.segmentId === raw.segmentId && adj.toNode === raw.toNode,
+    );
+    const metrics =
+      directed ??
+      computeDirectedSegmentMetrics(
+        geom,
+        raw.fromNode === pack.segmentStartNode[raw.segmentId]
+          ? 'forward'
+          : 'reverse',
+      );
+    const durationSeconds = metrics.durationSeconds;
     const arrivalTimestampMs = departureTimestampMs + elapsedSeconds * 1000;
     const solar = solarCache.getSolar(arrivalTimestampMs);
     const sunState = evaluateSegmentAtSolar(
@@ -440,6 +474,7 @@ function materializeCandidate(
       segmentEnd: geom.end,
       lengthMeters: geom.lengthMeters,
       durationSeconds,
+      isStairs: metrics.isStairs,
       arrivalTimestampMs,
       sunlit: sunState.sunlit,
       sunnySide: sunState.sunnySide,
@@ -449,6 +484,7 @@ function materializeCandidate(
 
     elapsedSeconds += durationSeconds;
     distanceMeters += geom.lengthMeters;
+    terrainPenaltySeconds += computeTerrainPenaltySeconds(metrics, preferences);
   }
 
   // Mark initial and final unbroken Shade stretches as Endpoint Legs
@@ -467,6 +503,7 @@ function materializeCandidate(
   return {
     durationSeconds: elapsedSeconds,
     distanceMeters,
+    terrainPenaltySeconds,
     sunlitPercent,
     longestShadeStretchSeconds,
     sunnySideCueCount,
@@ -478,23 +515,28 @@ function routeSignature(steps: readonly SunnyRouteStep[]): string {
   return steps.map((s) => s.segmentId).join(',');
 }
 
+function candidateEffortSeconds(candidate: RawCandidate): number {
+  return candidate.durationSeconds + candidate.terrainPenaltySeconds;
+}
+
 function isStrictlyDominatedBy(
   candidate: RawCandidate,
   other: RawCandidate,
 ): boolean {
-  const otherNoSlower =
-    other.durationSeconds <= candidate.durationSeconds + 1e-3;
+  const candidateEffort = candidateEffortSeconds(candidate);
+  const otherEffort = candidateEffortSeconds(other);
+  const otherNoHigherEffort = otherEffort <= candidateEffort + 1e-3;
   const otherAtLeastAsSunlit = other.sunlitPercent >= candidate.sunlitPercent;
   const otherNoLongerShade =
     other.longestShadeStretchSeconds <=
     candidate.longestShadeStretchSeconds + 1e-3;
   const otherStrictlyBetter =
-    other.durationSeconds < candidate.durationSeconds - 1e-3 ||
+    otherEffort < candidateEffort - 1e-3 ||
     other.sunlitPercent > candidate.sunlitPercent ||
     other.longestShadeStretchSeconds <
       candidate.longestShadeStretchSeconds - 1e-3;
   return (
-    otherNoSlower &&
+    otherNoHigherEffort &&
     otherAtLeastAsSunlit &&
     otherNoLongerShade &&
     otherStrictlyBetter
@@ -534,6 +576,9 @@ export function planSunnyRoutesOnGraph(
   }
 
   const seen = new Map<string, RawCandidate>();
+  const preferences: WalkPreferences = {
+    avoidStairsAndSteepClimbs: request.avoidStairsAndSteepClimbs ?? false,
+  };
 
   const addIfUnique = (goal: SearchState | null) => {
     if (!goal) return;
@@ -542,6 +587,7 @@ export function planSunnyRoutesOnGraph(
       goal,
       request.departureTimestampMs,
       solarCache,
+      preferences,
     );
     const sig = routeSignature(candidate.steps);
     if (!seen.has(sig)) {
@@ -560,6 +606,7 @@ export function planSunnyRoutesOnGraph(
         request.departureTimestampMs,
         weight,
         solarCache,
+        preferences,
       ),
     );
   }
@@ -585,6 +632,7 @@ export function planSunnyRoutesOnGraph(
       request.departureTimestampMs,
       2.0,
       solarCache,
+      preferences,
       usedSegments,
     );
     if (altGoal) {
@@ -593,10 +641,11 @@ export function planSunnyRoutesOnGraph(
         altGoal,
         request.departureTimestampMs,
         solarCache,
+        preferences,
       );
       if (
         routeSignature(alt.steps) !== routeSignature(first.steps) &&
-        alt.durationSeconds <= first.durationSeconds * 1.6 &&
+        candidateEffortSeconds(alt) <= candidateEffortSeconds(first) * 1.6 &&
         !isStrictlyDominatedBy(alt, first)
       ) {
         nonDominated.push(alt);
@@ -604,10 +653,11 @@ export function planSunnyRoutesOnGraph(
     }
   }
 
-  // Sort from fastest (Balanced) to sunniest (Max Sun)
+  // Sort from lowest effort (Balanced) to sunniest (Max Sun)
   nonDominated.sort((a, b) => {
-    if (Math.abs(a.durationSeconds - b.durationSeconds) > 1e-3) {
-      return a.durationSeconds - b.durationSeconds;
+    const effortDiff = candidateEffortSeconds(a) - candidateEffortSeconds(b);
+    if (Math.abs(effortDiff) > 1e-3) {
+      return effortDiff;
     }
     if (a.sunlitPercent !== b.sunlitPercent) {
       return a.sunlitPercent - b.sunlitPercent;
@@ -629,7 +679,7 @@ export function planSunnyRoutesOnGraph(
       ) {
         return a.longestShadeStretchSeconds - b.longestShadeStretchSeconds;
       }
-      return a.durationSeconds - b.durationSeconds;
+      return candidateEffortSeconds(a) - candidateEffortSeconds(b);
     })[0];
 
     const middle = selected.find(
@@ -657,11 +707,12 @@ export function planSunnyRoutesOnGraph(
       label = 'Sunnier';
     }
 
+    const { terrainPenaltySeconds: _ignored, ...publicCandidate } = c;
     return {
       id: `${profile}-${idx}`,
       profile,
       label,
-      ...c,
+      ...publicCandidate,
     };
   });
 

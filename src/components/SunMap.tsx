@@ -97,6 +97,8 @@ export function SunMap() {
   const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
   const [destination, setDestination] = useState<GeoPoint | null>(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
+  const [avoidStairsAndSteepClimbs, setAvoidStairsAndSteepClimbs] =
+    useState(false);
   const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
 
@@ -108,11 +110,17 @@ export function SunMap() {
     pickMode,
     effectiveOrigin,
     destination,
+    avoidStairsAndSteepClimbs,
   });
-  routeSelectionRef.current = { pickMode, effectiveOrigin, destination };
+  routeSelectionRef.current = {
+    pickMode,
+    effectiveOrigin,
+    destination,
+    avoidStairsAndSteepClimbs,
+  };
 
   const requestRoutePlan = useCallback(
-    async (origin: GeoPoint, dest: GeoPoint) => {
+    async (origin: GeoPoint, dest: GeoPoint, avoidStairs: boolean) => {
       const worker = workerRef.current;
       if (!worker || !packReadyRef.current) return;
       try {
@@ -120,6 +128,7 @@ export function SunMap() {
           origin,
           destination: dest,
           departureTimestampMs: Date.now(),
+          avoidStairsAndSteepClimbs: avoidStairs,
         });
         setRoutePlan(plan);
         setSelectedCandidateIndex(0);
@@ -132,6 +141,18 @@ export function SunMap() {
     },
     [],
   );
+
+  const handleToggleAvoidStairs = useCallback(() => {
+    setAvoidStairsAndSteepClimbs((prev) => {
+      const next = !prev;
+      const { effectiveOrigin: currentOrigin, destination: currentDest } =
+        routeSelectionRef.current;
+      if (currentOrigin && currentDest) {
+        void requestRoutePlan(currentOrigin, currentDest, next);
+      }
+      return next;
+    });
+  }, [requestRoutePlan]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -205,17 +226,18 @@ export function SunMap() {
         pickMode: currentMode,
         effectiveOrigin: currentOrigin,
         destination: currentDest,
+        avoidStairsAndSteepClimbs: currentAvoidStairs,
       } = routeSelectionRef.current;
 
       if (currentMode === 'origin' || !currentOrigin) {
         setCustomOrigin(tappedPoint);
         setPickMode('destination');
         if (currentDest) {
-          void requestRoutePlan(tappedPoint, currentDest);
+          void requestRoutePlan(tappedPoint, currentDest, currentAvoidStairs);
         }
       } else {
         setDestination(tappedPoint);
-        void requestRoutePlan(currentOrigin, tappedPoint);
+        void requestRoutePlan(currentOrigin, tappedPoint, currentAvoidStairs);
       }
     });
 
@@ -418,7 +440,9 @@ export function SunMap() {
           hasCustomOrigin={customOrigin !== null}
           hasGpsOrigin={gpsOrigin !== null}
           hasDestination={destination !== null}
+          avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
           onSelectPickMode={setPickMode}
+          onToggleAvoidStairs={handleToggleAvoidStairs}
         />
 
         {status.ready && (
@@ -448,6 +472,8 @@ export function SunMap() {
 
       <RouteCandidatesTray
         candidates={routePlan?.candidates ?? []}
+        hasPlannedRoute={routePlan !== null}
+        avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
         selectedIndex={selectedCandidateIndex}
         onSelectCandidate={setSelectedCandidateIndex}
       />

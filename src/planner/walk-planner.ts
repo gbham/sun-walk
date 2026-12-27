@@ -21,6 +21,7 @@ import {
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type WalkPreferences,
 } from './sunny-route';
 
 export {
@@ -32,6 +33,7 @@ export {
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type WalkPreferences,
 };
 
 export interface SunMapSnapshot {

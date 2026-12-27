@@ -439,4 +439,409 @@ describe('Walk Planner Sunny Route seam', () => {
       expect(planned.plan.candidates[0].steps[0].sunnySide).toBe('left');
     }
   });
+
+  it('adjusts walking times for per-segment elevation gain/loss and mapped stairs around 4.5 km/h and uses adjusted times for arrival-minute sunlight', () => {
+    // Lisbon equinox: at 08:00 UTC sun elevation is ~14.4 deg;
+    // at 08:20 UTC (~1200s later) sun elevation is ~18.4 deg;
+    // at 08:30 UTC (~1800s later) sun elevation is ~20.4 deg.
+    const departureMs = Date.parse('2025-03-20T08:00:00Z');
+
+    // Segment 0 (0->1): 1500m flat = 1200s (20 min) at 4.5 km/h,
+    //   but with 180m climb (12% uphill grade) it takes > 1800s (> 30 min)!
+    // Segment 1 (1->2): 100m, horizon 19 deg -> Shade at 08:20 (flat arrival), Sunlit at 08:30+ (slope-adjusted arrival)
+    // Segment 2 (2->3): 100m mapped stairs with 15m climb -> slower than a non-stair 100m 15m-climb segment
+    // Segment 3 (3->4): 100m non-stair with 15m climb
+    const packInput: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 }, // 0
+        { lat: 38.712, lon: -9.137 }, // 1
+        { lat: 38.713, lon: -9.137 }, // 2
+        { lat: 38.714, lon: -9.137 }, // 3
+        { lat: 38.715, lon: -9.137 }, // 4
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 1500,
+          hasDualSidewalks: true,
+          elevationGainMeters: 180,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 1,
+          endNode: 2,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 19),
+          rightHorizonDeg: uniformHorizons(72, 19),
+        },
+        {
+          startNode: 2,
+          endNode: 3,
+          lengthMeters: 100,
+          hasDualSidewalks: false,
+          isStairs: true,
+          elevationGainMeters: 15,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 3,
+          endNode: 4,
+          lengthMeters: 100,
+          hasDualSidewalks: false,
+          isStairs: false,
+          elevationGainMeters: 15,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+
+    const planner = createWalkPlanner(encodeCityPack(packInput));
+
+    // Confirm segment 1 is Shade at flat arrival (08:20) and Sunlit at 08:30+
+    expect(
+      planner.evaluateSunMap(departureMs + 1200 * 1000).segments[1].sunlit,
+    ).toBe(false);
+    expect(
+      planner.evaluateSunMap(departureMs + 1800 * 1000).segments[1].sunlit,
+    ).toBe(true);
+
+    const uphillPlan = planner.planSunnyRoutes({
+      origin: { lat: 38.71, lon: -9.137 },
+      destination: { lat: 38.715, lon: -9.137 },
+      departureTimestampMs: departureMs,
+    });
+
+    const uphillRoute = uphillPlan.candidates[0];
+    // Uphill 1500m @ 12% takes noticeably longer than 1200s flat time
+    expect(uphillRoute.steps[0].durationSeconds).toBeGreaterThan(1700);
+    // Arrival at segment 1 uses the slope-adjusted time, so segment 1 is Sunlit!
+    expect(uphillRoute.steps[1].arrivalTimestampMs).toBeGreaterThan(
+      departureMs + 1700 * 1000,
+    );
+    expect(uphillRoute.steps[1].sunlit).toBe(true);
+    // Mapped stairs (step 2) take longer than non-stair segment with same length and climb (step 3)
+    expect(uphillRoute.steps[2].durationSeconds).toBeGreaterThan(
+      uphillRoute.steps[3].durationSeconds,
+    );
+
+    // Walking in reverse (downhill) is faster than climbing uphill on the same Street Segments
+    const downhillPlan = planner.planSunnyRoutes({
+      origin: { lat: 38.715, lon: -9.137 },
+      destination: { lat: 38.71, lon: -9.137 },
+      departureTimestampMs: departureMs,
+    });
+    expect(downhillPlan.candidates[0].durationSeconds).toBeLessThan(
+      uphillRoute.durationSeconds,
+    );
+  });
+
+  it('breaks ties toward flatter Street Segments among equally Sunlit options without trading away direct sunlight in default mode', () => {
+    // Part A: Two 100% Sunlit options with almost identical travel time:
+    //   Hilly corridor (0->1->3): 100m @ 8% climb (~105.7s) + 100m flat (80s) = ~185.7s, 8m climb
+    //   Flat corridor  (0->2->3): 116.5m flat + 116.5m flat = ~186.4s, 0m climb
+    // Gentle climb tie-breaker picks the flat corridor as the primary route.
+    const tiePack: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 }, // 0 origin
+        { lat: 38.7115, lon: -9.138 }, // 1 hilly mid
+        { lat: 38.7115, lon: -9.136 }, // 2 flat mid
+        { lat: 38.713, lon: -9.137 }, // 3 destination
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          elevationGainMeters: 8,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 1,
+          endNode: 3,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 0,
+          endNode: 2,
+          lengthMeters: 116.5,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 2,
+          endNode: 3,
+          lengthMeters: 116.5,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+
+    const tiePlanner = createWalkPlanner(encodeCityPack(tiePack));
+    const tiePlan = tiePlanner.planSunnyRoutes({
+      origin: { lat: 38.71, lon: -9.137 },
+      destination: { lat: 38.713, lon: -9.137 },
+      departureTimestampMs: LISBON_MORNING_MS,
+    });
+
+    expect(tiePlan.candidates[0].steps.map((s) => s.segmentId)).toEqual([2, 3]);
+
+    // Part B: Flat corridor is shaded (80s Shade Stretch), hilly corridor is 100% Sunlit (10m climb).
+    // Default mode must NOT sacrifice direct sun to avoid the climb.
+    const sunVsClimbPack: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 }, // 0 origin
+        { lat: 38.7115, lon: -9.138 }, // 1 sunlit hilly mid
+        { lat: 38.7115, lon: -9.136 }, // 2 shaded flat mid
+        { lat: 38.713, lon: -9.137 }, // 3 destination
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          elevationGainMeters: 10,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 1,
+          endNode: 3,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 0,
+          endNode: 2,
+          lengthMeters: 100,
+          hasDualSidewalks: false,
+          leftHorizonDeg: uniformHorizons(72, 85),
+          rightHorizonDeg: uniformHorizons(72, 85),
+        },
+        {
+          startNode: 2,
+          endNode: 3,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+
+    const sunVsClimbPlanner = createWalkPlanner(encodeCityPack(sunVsClimbPack));
+    const sunVsClimbPlan = sunVsClimbPlanner.planSunnyRoutes({
+      origin: { lat: 38.71, lon: -9.137 },
+      destination: { lat: 38.713, lon: -9.137 },
+      departureTimestampMs: LISBON_MORNING_MS,
+    });
+
+    const maxSun =
+      sunVsClimbPlan.candidates[sunVsClimbPlan.candidates.length - 1];
+    expect(maxSun.sunlitPercent).toBe(100);
+    expect(maxSun.steps.map((s) => s.segmentId)).toEqual([0, 1]);
+  });
+
+  it('hard-excludes mapped stairs and heavily penalizes slopes above 10% when Avoid stairs & steep climbs is enabled', () => {
+    // Three corridors from 0 to 4:
+    // - Corridor A (stairs shortcut): 0 -> 1 -> 4 (40m stairs with 5m climb + 40m flat, 100% Sunlit)
+    // - Corridor B (steep >10% slope, no stairs): 0 -> 2 -> 4 (100m with 15m climb = 15% slope + 100m flat, 100% Sunlit)
+    // - Corridor C (gentle <=10% detour): 0 -> 3 -> 4 (220m with 15m climb = 6.8% slope + 220m flat, 100% Sunlit)
+    const packInput: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 }, // 0 origin
+        { lat: 38.711, lon: -9.137 }, // 1 stairs mid
+        { lat: 38.711, lon: -9.136 }, // 2 steep 15% mid
+        { lat: 38.711, lon: -9.135 }, // 3 gentle 6.8% detour mid
+        { lat: 38.713, lon: -9.137 }, // 4 destination
+      ],
+      segments: [
+        // Corridor A: stairs shortcut
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 40,
+          hasDualSidewalks: false,
+          isStairs: true,
+          elevationGainMeters: 5,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 1,
+          endNode: 4,
+          lengthMeters: 40,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        // Corridor B: steep 15% slope (no stairs)
+        {
+          startNode: 0,
+          endNode: 2,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          isStairs: false,
+          elevationGainMeters: 15,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 2,
+          endNode: 4,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        // Corridor C: gentle 6.8% detour (longer, no stairs, <=10% slope)
+        {
+          startNode: 0,
+          endNode: 3,
+          lengthMeters: 220,
+          hasDualSidewalks: true,
+          isStairs: false,
+          elevationGainMeters: 15,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+        {
+          startNode: 3,
+          endNode: 4,
+          lengthMeters: 220,
+          hasDualSidewalks: true,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+
+    const planner = createWalkPlanner(encodeCityPack(packInput));
+
+    // Default mode: uses the fast stairs shortcut
+    const defaultPlan = planner.planSunnyRoutes({
+      origin: { lat: 38.71, lon: -9.137 },
+      destination: { lat: 38.713, lon: -9.137 },
+      departureTimestampMs: LISBON_MORNING_MS,
+    });
+    expect(defaultPlan.candidates[0].steps.map((s) => s.segmentId)).toEqual([
+      0, 1,
+    ]);
+
+    // Toggle ON: excludes stairs AND detours around the 15% slope to the gentle 6.8% corridor
+    const easyPlan = planner.planSunnyRoutes({
+      origin: { lat: 38.71, lon: -9.137 },
+      destination: { lat: 38.713, lon: -9.137 },
+      departureTimestampMs: LISBON_MORNING_MS,
+      avoidStairsAndSteepClimbs: true,
+    });
+    expect(easyPlan.candidates.length).toBeGreaterThanOrEqual(1);
+    expect(easyPlan.candidates[0].steps.map((s) => s.segmentId)).toEqual([
+      4, 5,
+    ]);
+    for (const candidate of easyPlan.candidates) {
+      expect(candidate.steps.some((s) => s.isStairs)).toBe(false);
+    }
+
+    // Hard-exclusion check: if stairs are the ONLY route, return zero candidates
+    const stairsOnlyPack: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 },
+        { lat: 38.711, lon: -9.137 },
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 50,
+          hasDualSidewalks: false,
+          isStairs: true,
+          elevationGainMeters: 8,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+    const stairsOnlyPlanner = createWalkPlanner(encodeCityPack(stairsOnlyPack));
+    expect(
+      stairsOnlyPlanner.planSunnyRoutes({
+        origin: { lat: 38.71, lon: -9.137 },
+        destination: { lat: 38.711, lon: -9.137 },
+        departureTimestampMs: LISBON_MORNING_MS,
+        avoidStairsAndSteepClimbs: true,
+      }).candidates,
+    ).toEqual([]);
+
+    // Penalty-not-exclusion check: if a >10% non-stair slope is the ONLY route, it is still returned
+    const steepOnlyPack: CityPackInput = {
+      azimuthBins: 72,
+      sampleHeightCm: 160,
+      center: { lat: 38.7117, lon: -9.1369 },
+      nodes: [
+        { lat: 38.71, lon: -9.137 },
+        { lat: 38.711, lon: -9.137 },
+      ],
+      segments: [
+        {
+          startNode: 0,
+          endNode: 1,
+          lengthMeters: 100,
+          hasDualSidewalks: true,
+          isStairs: false,
+          elevationGainMeters: 15,
+          elevationLossMeters: 0,
+          leftHorizonDeg: uniformHorizons(72, 0),
+          rightHorizonDeg: uniformHorizons(72, 0),
+        },
+      ],
+    };
+    const steepOnlyPlanner = createWalkPlanner(encodeCityPack(steepOnlyPack));
+    expect(
+      steepOnlyPlanner.planSunnyRoutes({
+        origin: { lat: 38.71, lon: -9.137 },
+        destination: { lat: 38.711, lon: -9.137 },
+        departureTimestampMs: LISBON_MORNING_MS,
+        avoidStairsAndSteepClimbs: true,
+      }).candidates,
+    ).toHaveLength(1);
+  });
 });
