@@ -209,6 +209,10 @@ export function buildRouteEndpointsGeoJson(
   return { type: 'FeatureCollection', features };
 }
 
+const BASEMAP_BACKGROUND_COLOR = '#f2f0ec';
+const BUILDING_FILL_COLOR = '#e2dfd9';
+const BUILDING_OUTLINE_COLOR = '#d4d0c7';
+
 export function createMutedBasemapStyle(
   basemap: string | BasemapAsset,
 ): StyleSpecification {
@@ -235,13 +239,6 @@ export function createMutedBasemapStyle(
   const baseLayers: LayerSpecification[] =
     asset.kind === 'pmtiles'
       ? [
-          {
-            id: 'basemap-background',
-            type: 'background',
-            paint: {
-              'background-color': '#f2f0ec',
-            },
-          },
           {
             id: 'protomaps-water',
             type: 'fill',
@@ -277,7 +274,7 @@ export function createMutedBasemapStyle(
             source: 'protomaps',
             'source-layer': 'buildings',
             paint: {
-              'fill-color': '#e2dfd9',
+              'fill-color': BUILDING_FILL_COLOR,
               'fill-opacity': 1,
             },
           },
@@ -287,25 +284,18 @@ export function createMutedBasemapStyle(
             source: 'protomaps',
             'source-layer': 'buildings',
             paint: {
-              'line-color': '#d4d0c7',
+              'line-color': BUILDING_OUTLINE_COLOR,
               'line-width': 1,
             },
           },
         ]
       : [
           {
-            id: 'basemap-background',
-            type: 'background',
-            paint: {
-              'background-color': '#f2f0ec',
-            },
-          },
-          {
             id: 'buildings-fill',
             type: 'fill',
             source: 'buildings',
             paint: {
-              'fill-color': '#e2dfd9',
+              'fill-color': BUILDING_FILL_COLOR,
               'fill-opacity': 1,
             },
           },
@@ -314,7 +304,7 @@ export function createMutedBasemapStyle(
             type: 'line',
             source: 'buildings',
             paint: {
-              'line-color': '#d4d0c7',
+              'line-color': BUILDING_OUTLINE_COLOR,
               'line-width': 1,
             },
           },
@@ -354,6 +344,13 @@ export function createMutedBasemapStyle(
       },
     },
     layers: [
+      {
+        id: 'basemap-background',
+        type: 'background',
+        paint: {
+          'background-color': BASEMAP_BACKGROUND_COLOR,
+        },
+      },
       ...baseLayers,
       {
         id: 'street-segments-casing',

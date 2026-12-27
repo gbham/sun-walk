@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import tempfile
 from typing import Any
 
 from city_pack_builder.benchmark import (
@@ -21,9 +23,7 @@ from city_pack_builder.lisbon import (
 )
 
 # Target asset size budgets for Concelho de Lisboa (~100 km^2)
-LISBON_PACK_TARGET_MIN_BYTES = 4 * 1024 * 1024
 LISBON_PACK_MAX_BYTES = 6 * 1024 * 1024
-BASEMAP_PMTILES_TARGET_MIN_BYTES = 10 * 1024 * 1024
 BASEMAP_PMTILES_MAX_BYTES = 15 * 1024 * 1024
 
 PMTILES_V3_MAGIC = b"PMTiles\x03"
@@ -123,6 +123,7 @@ def build_lisbon_release(
     municipality: str = "Concelho de Lisboa",
     clip_to_lisbon: bool = True,
     basemap_pmtiles_path: Path | None = None,
+    basemap_pmtiles_source: str | None = None,
     benchmark_path: Path | None = None,
     min_benchmark_accuracy: float = DEFAULT_MIN_BENCHMARK_ACCURACY,
     max_pack_bytes: int = LISBON_PACK_MAX_BYTES,
@@ -170,11 +171,22 @@ def build_lisbon_release(
     basemap_sha256: str | None = None
     basemap_bytes: int | None = None
 
-    if basemap_pmtiles_path is not None:
-        basemap_payload = basemap_pmtiles_path.read_bytes()
+    if basemap_pmtiles_path is not None or basemap_pmtiles_source is not None:
+        if basemap_pmtiles_path is not None:
+            basemap_payload = basemap_pmtiles_path.read_bytes()
+        else:
+            assert basemap_pmtiles_source is not None
+            with tempfile.TemporaryDirectory() as tmpdir:
+                extracted = Path(tmpdir) / f"{city}-muted.pmtiles"
+                cmd = build_pmtiles_extract_command(
+                    source=basemap_pmtiles_source,
+                    output_path=extracted,
+                )
+                subprocess.run(cmd, check=True)
+                basemap_payload = extracted.read_bytes()
         if not basemap_payload.startswith(PMTILES_V3_MAGIC):
             raise ValueError(
-                f"Basemap file {basemap_pmtiles_path} is not a valid PMTiles v3 archive"
+                "Basemap file is not a valid PMTiles v3 archive"
             )
         check_asset_size_budget(
             len(basemap_payload),

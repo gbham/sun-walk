@@ -103,6 +103,40 @@ describe('City Pack manifest & muted PMTiles basemap seam', () => {
     expect(assets.attribution.osm).toContain('OpenStreetMap');
   });
 
+  it('falls back to GeoJSON when SPA dev/Pages server returns 200 text/html for missing PMTiles', async () => {
+    const manifest = {
+      schemaVersion: 1,
+      city: 'lisbon',
+      municipality: 'Concelho de Lisboa',
+      version: '2025.03',
+      pack: { url: DEFAULT_FIXTURE_PACK_URL },
+      basemap: {
+        pmtilesUrl: '/assets/basemaps/lisbon-muted-missing.pmtiles',
+        fallbackBuildingsUrl: DEFAULT_FIXTURE_BUILDINGS_URL,
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/city-pack-manifest.json') {
+        return jsonResponse(manifest);
+      }
+      if (init?.method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const assets = await resolveCityPackAssets({ fetchImpl: fetchMock });
+    expect(assets.basemap).toEqual({
+      kind: 'geojson-buildings',
+      url: DEFAULT_FIXTURE_BUILDINGS_URL,
+    });
+  });
+
   it('falls back to local fixture pack when manifest or versioned pack binary is missing', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

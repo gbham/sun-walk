@@ -55,14 +55,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--clip-lisbon",
-        action="store_true",
-        help="Filter input nodes, segments, and places to Concelho de Lisboa (excludes south bank).",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Filter input nodes, segments, and places to Concelho de Lisboa (default: enabled in release mode).",
     )
     parser.add_argument(
         "--basemap-pmtiles",
         type=Path,
         default=None,
-        help="Optional muted Protomaps PMTiles v3 basemap extract to validate and version.",
+        help="Optional pre-extracted muted Protomaps PMTiles v3 basemap to validate and version.",
+    )
+    parser.add_argument(
+        "--basemap-pmtiles-source",
+        default=None,
+        help="Optional Protomaps PMTiles source archive/URL to extract for Concelho de Lisboa via pmtiles CLI.",
     )
     parser.add_argument(
         "--benchmark",
@@ -101,6 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             city=args.city,
             clip_to_lisbon=args.clip_lisbon,
             basemap_pmtiles_path=args.basemap_pmtiles,
+            basemap_pmtiles_source=args.basemap_pmtiles_source,
             benchmark_path=args.benchmark,
             min_benchmark_accuracy=args.min_benchmark_accuracy,
             max_pack_bytes=args.max_pack_bytes,

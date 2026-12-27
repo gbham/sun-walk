@@ -63,13 +63,16 @@ function defaultAssets(): ResolvedCityPackAssets {
   };
 }
 
-async function isAssetReachable(
+async function isPmtilesReachable(
   url: string,
   fetchImpl: typeof fetch,
 ): Promise<boolean> {
   try {
     const response = await fetchImpl(url, { method: 'HEAD' });
-    return response.ok;
+    if (!response.ok) return false;
+    // Vite dev and Cloudflare Pages SPA fallbacks can return 200 text/html for missing files.
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    return !contentType.includes('text/html');
   } catch {
     return false;
   }
@@ -106,7 +109,10 @@ export async function resolveCityPackAssets(
     kind: 'geojson-buildings',
     url: fallbackBuildingsUrl,
   };
-  if (candidatePmtilesUrl && (await isAssetReachable(candidatePmtilesUrl, fetchImpl))) {
+  if (
+    candidatePmtilesUrl &&
+    (await isPmtilesReachable(candidatePmtilesUrl, fetchImpl))
+  ) {
     basemap = { kind: 'pmtiles', url: candidatePmtilesUrl };
   }
 
