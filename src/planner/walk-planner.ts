@@ -2,6 +2,7 @@ import {
   decodeCityPack,
   extractSegmentGeometries,
   type GeoPoint,
+  type PlaceEntry,
   type StreetSegmentGeometry,
 } from '../city-pack/format';
 import { computeSolarPosition } from './solar';
@@ -47,6 +48,7 @@ export interface CityPackInfo {
   center: GeoPoint;
   segmentCount: number;
   segments: StreetSegmentGeometry[];
+  places: PlaceEntry[];
 }
 
 export interface WalkPlanner {
@@ -69,6 +71,7 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
         center: pack.center,
         segmentCount: pack.segmentCount,
         segments: segmentsGeometry,
+        places: pack.places,
       };
     },
 

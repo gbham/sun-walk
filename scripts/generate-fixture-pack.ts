@@ -124,6 +124,23 @@ const packBuffer = encodeCityPack({
   center: { lat: 38.7117, lon: -9.1369 },
   nodes,
   segments,
+  places: [
+    { name: 'Rua Augusta', category: 'street', lat: 38.7117, lon: -9.1375 },
+    { name: 'Praça do Comércio', category: 'square', lat: 38.7102, lon: -9.1369 },
+    { name: 'Baixa-Chiado', category: 'transit', lat: 38.7112, lon: -9.1387 },
+    {
+      name: 'Elevador de Santa Justa',
+      category: 'landmark',
+      lat: 38.7122,
+      lon: -9.1387,
+    },
+    {
+      name: 'Miradouro de Santa Luzia',
+      category: 'miradouro',
+      lat: 38.7118,
+      lon: -9.1303,
+    },
+  ],
 });
 
 // Matching muted 2D building footprint blocks between intersections

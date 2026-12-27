@@ -91,12 +91,20 @@ test.describe('PWA UI seam — Sunny Route planning', () => {
       'Live GPS',
     );
 
-    // Tap bottom-right of the map canvas to pick a destination in the SE corner of Baixa
+    // Pan east from the NW live-GPS origin so the east edge of Baixa is visible on the 390px viewport
     const canvas = page.locator('canvas.maplibregl-canvas');
     const box = await canvas.boundingBox();
     if (!box) throw new Error('Map canvas bounding box unavailable');
 
-    await page.mouse.click(box.x + box.width * 0.78, box.y + box.height * 0.62);
+    await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.35, box.y + box.height * 0.48, {
+      steps: 8,
+    });
+    await page.mouse.up();
+
+    // Tap (r=1, c=2) where Balanced (4 hops) and Max Sun (6 hops) diverge with distinct Sunny Side cues
+    await page.mouse.click(box.x + box.width * 0.77, box.y + box.height * 0.71);
 
     // Expect 2-3 deduplicated candidate cards
     const cards = page.getByTestId('route-candidate-card');

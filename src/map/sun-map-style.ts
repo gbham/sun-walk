@@ -13,6 +13,8 @@ export const ACTIVE_ROUTE_SHADE_COLOR = '#334155';
 export const SUNNY_SIDE_CUE_COLOR = '#fef08a';
 
 export const STREET_SEGMENTS_SOURCE_ID = 'street-segments';
+export const STREET_SEGMENTS_LAYER_ID = 'street-segments-sun';
+export const ACTIVE_STREET_SEGMENT_LAYER_ID = 'street-segments-active';
 export const ACTIVE_ROUTE_SOURCE_ID = 'active-route';
 export const SUNNY_SIDE_CUES_SOURCE_ID = 'sunny-side-cues';
 export const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
@@ -285,7 +287,22 @@ export function createMutedBasemapStyle(
         },
       },
       {
-        id: 'street-segments-sun',
+        id: ACTIVE_STREET_SEGMENT_LAYER_ID,
+        type: 'line',
+        source: STREET_SEGMENTS_SOURCE_ID,
+        filter: ['==', ['get', 'segmentId'], -1],
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 13,
+          'line-opacity': 0.85,
+        },
+      },
+      {
+        id: STREET_SEGMENTS_LAYER_ID,
         type: 'line',
         source: STREET_SEGMENTS_SOURCE_ID,
         layout: {
