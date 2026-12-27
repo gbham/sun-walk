@@ -35,14 +35,128 @@ body,
   left: 12px;
   right: 12px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.94);
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
   pointer-events: auto;
+}
+
+.sun-map-hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.route-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.route-mode-btn,
+.route-clear-btn {
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.route-mode-btn--active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.route-clear-btn {
+  margin-left: auto;
+  color: #475569;
+}
+
+.route-candidates-tray {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 36px);
+  pointer-events: auto;
+}
+
+.route-candidates-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.route-card {
+  flex: 1 1 0;
+  min-width: 112px;
+  appearance: none;
+  text-align: left;
+  border: 2px solid #cbd5e1;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  padding: 8px 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #1e293b;
+}
+
+.route-card--selected {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.route-card-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.route-card-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.route-card-duration {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.route-card-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.72rem;
+}
+
+.route-card-sunlit {
+  font-weight: 600;
+  color: #b45309;
+}
+
+.route-card-shade {
+  color: #475569;
+}
+
+.route-card-cues {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #0369a1;
 }
 
 .sun-map-title {

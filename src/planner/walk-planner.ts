@@ -1,22 +1,37 @@
 import {
   decodeCityPack,
-  decodeHorizonByte,
   extractSegmentGeometries,
-  type CityPack,
   type GeoPoint,
   type StreetSegmentGeometry,
 } from '../city-pack/format';
 import { computeSolarPosition } from './solar';
+import {
+  azimuthToBin,
+  evaluateSegmentAtSolar,
+  MIN_SUNLIT_ELEVATION_DEG,
+  type StreetSegmentSunState,
+  type SunnySide,
+} from './segment-sun';
+import {
+  buildRoutingGraph,
+  planSunnyRoutesOnGraph,
+  type SunnyRouteCandidate,
+  type SunnyRoutePlan,
+  type SunnyRouteProfile,
+  type SunnyRouteRequest,
+  type SunnyRouteStep,
+} from './sunny-route';
 
-export const MIN_SUNLIT_ELEVATION_DEG = 3;
-
-export type SunnySide = 'left' | 'right' | 'both' | 'none';
-
-export interface StreetSegmentSunState {
-  segmentId: number;
-  sunlit: boolean;
-  sunnySide: SunnySide;
-}
+export {
+  MIN_SUNLIT_ELEVATION_DEG,
+  type StreetSegmentSunState,
+  type SunnySide,
+  type SunnyRouteCandidate,
+  type SunnyRoutePlan,
+  type SunnyRouteProfile,
+  type SunnyRouteRequest,
+  type SunnyRouteStep,
+};
 
 export interface SunMapSnapshot {
   timestampMs: number;
@@ -37,54 +52,13 @@ export interface CityPackInfo {
 export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
-}
-
-function azimuthToBin(azimuthDeg: number, azimuthBins: number): number {
-  const normalized = ((azimuthDeg % 360) + 360) % 360;
-  return Math.floor((normalized / 360) * azimuthBins) % azimuthBins;
-}
-
-function evaluateSegmentAtSolar(
-  pack: CityPack,
-  segmentId: number,
-  binIndex: number,
-  solarElevationDeg: number,
-): StreetSegmentSunState {
-  if (solarElevationDeg < MIN_SUNLIT_ELEVATION_DEG) {
-    return { segmentId, sunlit: false, sunnySide: 'none' };
-  }
-
-  const stride = pack.azimuthBins;
-  const baseOffset = segmentId * 2 * stride;
-  const leftHorizonDeg = decodeHorizonByte(pack.horizons[baseOffset + binIndex]);
-  const rightHorizonDeg = decodeHorizonByte(
-    pack.horizons[baseOffset + stride + binIndex],
-  );
-
-  const leftSunlit = solarElevationDeg > leftHorizonDeg;
-  const rightSunlit = solarElevationDeg > rightHorizonDeg;
-
-  let sunnySide: SunnySide;
-  if (leftSunlit && rightSunlit) {
-    sunnySide = 'both';
-  } else if (leftSunlit) {
-    sunnySide = 'left';
-  } else if (rightSunlit) {
-    sunnySide = 'right';
-  } else {
-    sunnySide = 'none';
-  }
-
-  return {
-    segmentId,
-    sunlit: sunnySide !== 'none',
-    sunnySide,
-  };
+  planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
 }
 
 export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
   const pack = decodeCityPack(packBuffer);
   const segmentsGeometry = extractSegmentGeometries(pack);
+  const routingGraph = buildRoutingGraph(pack, segmentsGeometry);
 
   return {
     getPackInfo(): CityPackInfo {
@@ -116,6 +90,10 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
         solarElevationDeg: elevationDeg,
         segments,
       };
+    },
+
+    planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan {
+      return planSunnyRoutesOnGraph(routingGraph, request);
     },
   };
 }
