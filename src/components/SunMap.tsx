@@ -273,7 +273,15 @@ export function SunMap() {
       };
 
       if (waitForIdle) {
-        instance.once('idle', applyStatus);
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(fallbackTimer);
+          applyStatus();
+        };
+        const fallbackTimer = window.setTimeout(finish, 500);
+        instance.once('idle', finish);
         instance.triggerRepaint();
       } else {
         applyStatus();
