@@ -50,7 +50,7 @@ export function FieldDebugPanel({
   }
 
   return (
-    <>
+    <div className="field-debug-dock">
       {open && (
         <section
           className="field-debug-panel"
@@ -153,6 +153,6 @@ export function FieldDebugPanel({
       >
         Field debug
       </button>
-    </>
+    </div>
   );
 }

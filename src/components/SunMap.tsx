@@ -30,6 +30,7 @@ import {
 } from '../map/sun-map-style';
 import type {
   CityPackInfo,
+  DaylightTimeline,
   PlaceSearchResult,
   StreetSegmentSunState,
   SunLoopDurationMinutes,
@@ -52,6 +53,7 @@ import {
   SunLoopPresetBar,
   type PickMode,
 } from './SunnyRouteControls';
+import { TimeScrubberBar, type DepartureMode } from './TimeScrubberBar';
 
 const INITIAL_MAP_CENTER: [number, number] = [
   LISBON_CENTER.lon,
@@ -84,6 +86,10 @@ export function SunMap() {
   const snapshotRef = useRef<SunMapSnapshot | null>(null);
   const userSelectedSegmentRef = useRef(false);
   const userMovedMapRef = useRef(false);
+  const paintInFlightRef = useRef(false);
+  const pendingPaintTimestampRef = useRef<number | null>(null);
+  const replanTimerRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
 
   const [status, setStatus] = useState<MapStatus>({
     ready: false,
@@ -92,6 +98,17 @@ export function SunMap() {
     shadeCount: 0,
     timestampMs: null,
   });
+  const [daylightTimeline, setDaylightTimeline] =
+    useState<DaylightTimeline | null>(null);
+  const [nowTimestampMs, setNowTimestampMs] = useState<number>(() =>
+    Date.now(),
+  );
+  const [selectedTimestampMs, setSelectedTimestampMs] = useState<number>(() =>
+    Date.now(),
+  );
+  const [departureMode, setDepartureMode] =
+    useState<DepartureMode>('leave-now');
+  const [capAtSunset, setCapAtSunset] = useState(false);
   const [fallbackReason, setFallbackReason] =
     useState<LocationFallbackReason | null>(null);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
@@ -146,6 +163,9 @@ export function SunMap() {
     destination,
     activeLoopMinutes,
     avoidStairsAndSteepClimbs,
+    selectedTimestampMs,
+    departureMode,
+    capAtSunset,
   });
   routeSelectionRef.current = {
     pickMode,
@@ -153,7 +173,87 @@ export function SunMap() {
     destination,
     activeLoopMinutes,
     avoidStairsAndSteepClimbs,
+    selectedTimestampMs,
+    departureMode,
+    capAtSunset,
   };
+
+  const paintSnapshotOnMap = useCallback(
+    (
+      instance: maplibregl.Map,
+      packInfo: CityPackInfo,
+      snapshot: SunMapSnapshot,
+      waitForIdle: boolean,
+    ) => {
+      const source = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
+        | GeoJSONSource
+        | undefined;
+      if (!source) return;
+
+      snapshotRef.current = snapshot;
+      source.setData(
+        buildStreetSegmentsGeoJson(packInfo.segments, snapshot.segments),
+      );
+
+      let sunlitCount = 0;
+      for (const seg of snapshot.segments) {
+        if (seg.sunlit) sunlitCount++;
+      }
+
+      const applyStatus = () => {
+        if (unmountedRef.current) return;
+        setStatus({
+          ready: true,
+          error: null,
+          sunlitCount,
+          shadeCount: snapshot.segments.length - sunlitCount,
+          timestampMs: snapshot.timestampMs,
+        });
+      };
+
+      if (waitForIdle) {
+        instance.once('idle', applyStatus);
+      } else {
+        applyStatus();
+      }
+    },
+    [],
+  );
+
+  const paintAtTimestamp = useCallback(
+    async (timestampMs: number, waitForIdle = false) => {
+      const worker = workerRef.current;
+      const instance = mapRef.current;
+      const packInfo = packInfoRef.current;
+      if (!worker || !instance || !packInfo || !packReadyRef.current) return;
+
+      if (paintInFlightRef.current) {
+        pendingPaintTimestampRef.current = timestampMs;
+        return;
+      }
+
+      paintInFlightRef.current = true;
+      try {
+        const snapshot = await worker.evaluateSunMap(timestampMs);
+        if (unmountedRef.current) return;
+        paintSnapshotOnMap(instance, packInfo, snapshot, waitForIdle);
+      } catch (err) {
+        if (unmountedRef.current) return;
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      } finally {
+        paintInFlightRef.current = false;
+        const queued = pendingPaintTimestampRef.current;
+        if (queued !== null && !unmountedRef.current) {
+          pendingPaintTimestampRef.current = null;
+          void paintAtTimestamp(queued, false);
+        }
+      }
+    },
+    [paintSnapshotOnMap],
+  );
 
   const runWorkerPlan = useCallback(
     async (
@@ -181,13 +281,20 @@ export function SunMap() {
   );
 
   const requestRoutePlan = useCallback(
-    (origin: GeoPoint, dest: GeoPoint, avoidStairs: boolean) =>
+    (
+      origin: GeoPoint,
+      dest: GeoPoint,
+      avoidStairs: boolean,
+      departureTimestampMs?: number,
+    ) =>
       runWorkerPlan(async (worker) => ({
         kind: 'sunny-route',
         plan: await worker.planSunnyRoutes({
           origin,
           destination: dest,
-          departureTimestampMs: Date.now(),
+          departureTimestampMs:
+            departureTimestampMs ??
+            routeSelectionRef.current.selectedTimestampMs,
           avoidStairsAndSteepClimbs: avoidStairs,
         }),
       })),
@@ -199,14 +306,20 @@ export function SunMap() {
       origin: GeoPoint,
       targetDurationMinutes: SunLoopDurationMinutes,
       avoidStairs: boolean,
+      departureTimestampMs?: number,
+      shouldCapAtSunset?: boolean,
     ) =>
       runWorkerPlan(async (worker) => ({
         kind: 'sun-loop',
         plan: await worker.planSunLoops({
           origin,
           targetDurationMinutes,
-          departureTimestampMs: Date.now(),
+          departureTimestampMs:
+            departureTimestampMs ??
+            routeSelectionRef.current.selectedTimestampMs,
           avoidStairsAndSteepClimbs: avoidStairs,
+          capAtSunset:
+            shouldCapAtSunset ?? routeSelectionRef.current.capAtSunset,
         }),
       })),
     [runWorkerPlan],
@@ -217,15 +330,108 @@ export function SunMap() {
       const origin =
         effectiveOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
       setActiveLoopMinutes(minutes);
+      setCapAtSunset(false);
       setDestination(null);
       void requestSunLoopPlan(
         origin,
         minutes,
         routeSelectionRef.current.avoidStairsAndSteepClimbs,
+        routeSelectionRef.current.selectedTimestampMs,
+        false,
       );
     },
     [effectiveOrigin, requestSunLoopPlan],
   );
+
+  const handleToggleUntilSunset = useCallback(() => {
+    setCapAtSunset((prev) => {
+      const next = !prev;
+      const {
+        effectiveOrigin: currentOrigin,
+        activeLoopMinutes: currentLoopMinutes,
+        avoidStairsAndSteepClimbs: currentAvoidStairs,
+        selectedTimestampMs: currentTs,
+      } = routeSelectionRef.current;
+      const origin =
+        currentOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+      const targetMinutes: SunLoopDurationMinutes = currentLoopMinutes ?? 30;
+      setActiveLoopMinutes(targetMinutes);
+      setDestination(null);
+      void requestSunLoopPlan(
+        origin,
+        targetMinutes,
+        currentAvoidStairs,
+        currentTs,
+        next,
+      );
+      return next;
+    });
+  }, [requestSunLoopPlan]);
+
+  const replanActiveWalkAt = useCallback(
+    (timestampMs: number) => {
+      const {
+        effectiveOrigin: currentOrigin,
+        destination: currentDest,
+        activeLoopMinutes: currentLoopMinutes,
+        avoidStairsAndSteepClimbs: currentAvoidStairs,
+        capAtSunset: currentCapAtSunset,
+      } = routeSelectionRef.current;
+
+      if (currentLoopMinutes !== null) {
+        const origin =
+          currentOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+        void requestSunLoopPlan(
+          origin,
+          currentLoopMinutes,
+          currentAvoidStairs,
+          timestampMs,
+          currentCapAtSunset,
+        );
+      } else if (currentOrigin && currentDest) {
+        void requestRoutePlan(
+          currentOrigin,
+          currentDest.point,
+          currentAvoidStairs,
+          timestampMs,
+        );
+      }
+    },
+    [requestRoutePlan, requestSunLoopPlan],
+  );
+
+  const handleScrubTimestamp = useCallback(
+    (timestampMs: number) => {
+      setSelectedTimestampMs(timestampMs);
+      setDepartureMode(
+        daylightTimeline?.phase === 'post-sunset' ? 'preview' : 'later-today',
+      );
+      void paintAtTimestamp(timestampMs, false);
+
+      if (replanTimerRef.current !== null) {
+        window.clearTimeout(replanTimerRef.current);
+      }
+      replanTimerRef.current = window.setTimeout(() => {
+        replanTimerRef.current = null;
+        replanActiveWalkAt(timestampMs);
+      }, 120);
+    },
+    [daylightTimeline?.phase, paintAtTimestamp, replanActiveWalkAt],
+  );
+
+  const handleLeaveNow = useCallback(() => {
+    if (daylightTimeline?.phase === 'post-sunset') return;
+    const now = Date.now();
+    setNowTimestampMs(now);
+    setSelectedTimestampMs(now);
+    setDepartureMode('leave-now');
+    if (replanTimerRef.current !== null) {
+      window.clearTimeout(replanTimerRef.current);
+      replanTimerRef.current = null;
+    }
+    void paintAtTimestamp(now, false);
+    replanActiveWalkAt(now);
+  }, [daylightTimeline?.phase, paintAtTimestamp, replanActiveWalkAt]);
 
   const handleToggleAvoidStairs = useCallback(() => {
     setAvoidStairsAndSteepClimbs((prev) => {
@@ -251,6 +457,7 @@ export function SunMap() {
     if (!container) return;
 
     let cancelled = false;
+    unmountedRef.current = false;
     const workerClient = createPlannerWorkerClient();
     workerRef.current = workerClient;
     let refreshTimer: number | null = null;
@@ -328,38 +535,6 @@ export function SunMap() {
           setDestination({ point: tappedPoint });
           void requestRoutePlan(currentOrigin, tappedPoint, currentAvoidStairs);
         }
-      });
-    }
-
-    function paintSnapshot(
-      instance: maplibregl.Map,
-      packInfo: CityPackInfo,
-      snapshot: SunMapSnapshot,
-    ) {
-      const source = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
-        | GeoJSONSource
-        | undefined;
-      if (!source) return;
-
-      snapshotRef.current = snapshot;
-      source.setData(
-        buildStreetSegmentsGeoJson(packInfo.segments, snapshot.segments),
-      );
-
-      let sunlitCount = 0;
-      for (const seg of snapshot.segments) {
-        if (seg.sunlit) sunlitCount++;
-      }
-
-      instance.once('idle', () => {
-        if (cancelled) return;
-        setStatus({
-          ready: true,
-          error: null,
-          sunlitCount,
-          shadeCount: snapshot.segments.length - sunlitCount,
-          timestampMs: snapshot.timestampMs,
-        });
       });
     }
 
@@ -476,15 +651,40 @@ export function SunMap() {
 
         requestUserLocation(instance, packInfo);
 
-        const evaluateCurrentMinute = async () => {
-          const snapshot = await workerClient.evaluateSunMap(Date.now());
-          if (cancelled) return;
-          paintSnapshot(instance, packInfo, snapshot);
-        };
+        const bootNowMs = Date.now();
+        const timeline = await workerClient.getDaylightTimeline(bootNowMs);
+        if (cancelled) return;
+        setDaylightTimeline(timeline);
+        setNowTimestampMs(bootNowMs);
 
-        await evaluateCurrentMinute();
+        let initialPaintMs = bootNowMs;
+        if (timeline.phase === 'pre-dawn') {
+          const snappedMs =
+            timeline.firstSunlitTimestampMs ??
+            timeline.sunriseTimestampMs ??
+            bootNowMs;
+          initialPaintMs = snappedMs;
+          setDepartureMode('later-today');
+          setSelectedTimestampMs(snappedMs);
+        } else if (timeline.phase === 'post-sunset') {
+          setDepartureMode('preview');
+          setSelectedTimestampMs(timeline.sunsetTimestampMs ?? bootNowMs);
+          initialPaintMs = bootNowMs;
+        } else {
+          setDepartureMode('leave-now');
+          setSelectedTimestampMs(bootNowMs);
+          initialPaintMs = bootNowMs;
+        }
+
+        await paintAtTimestamp(initialPaintMs, true);
+
         refreshTimer = window.setInterval(() => {
-          void evaluateCurrentMinute();
+          const tickNowMs = Date.now();
+          setNowTimestampMs(tickNowMs);
+          if (routeSelectionRef.current.departureMode === 'leave-now') {
+            setSelectedTimestampMs(tickNowMs);
+            void paintAtTimestamp(tickNowMs, false);
+          }
         }, MINUTE_MS);
       } catch (err) {
         if (cancelled) return;
@@ -499,16 +699,20 @@ export function SunMap() {
 
     return () => {
       cancelled = true;
+      unmountedRef.current = true;
       packReadyRef.current = false;
       mapRef.current = null;
       if (refreshTimer !== null) {
         window.clearInterval(refreshTimer);
       }
+      if (replanTimerRef.current !== null) {
+        window.clearTimeout(replanTimerRef.current);
+      }
       workerClient.terminate();
       workerRef.current = null;
       map?.remove();
     };
-  }, [requestRoutePlan, requestSunLoopPlan]);
+  }, [paintAtTimestamp, requestRoutePlan, requestSunLoopPlan]);
 
   // Keep active route line, Sunny Side cues, and endpoint pins synchronized on the map
   useEffect(() => {
@@ -555,7 +759,7 @@ export function SunMap() {
       setSearchResults([]);
       if (searchTarget === 'destination') {
         void worker
-          .suggestSunlitPlaces({ near, timestampMs: Date.now() })
+          .suggestSunlitPlaces({ near, timestampMs: selectedTimestampMs })
           .then((suggestions) => {
             if (!cancelled) setSunlitSuggestions(suggestions);
           })
@@ -568,7 +772,13 @@ export function SunMap() {
     return () => {
       cancelled = true;
     };
-  }, [searchTarget, searchQuery, effectiveOrigin, status.ready]);
+  }, [
+    searchTarget,
+    searchQuery,
+    effectiveOrigin,
+    selectedTimestampMs,
+    status.ready,
+  ]);
 
   const handleOpenSearch = useCallback((target: PickMode) => {
     setSearchQuery('');
@@ -625,6 +835,19 @@ export function SunMap() {
       ? snapshotRef.current?.segments[activeSegmentId]
       : undefined;
 
+  const remainingDaylightMs =
+    daylightTimeline?.sunsetTimestampMs != null
+      ? daylightTimeline.sunsetTimestampMs - selectedTimestampMs
+      : null;
+  const showUntilSunsetChip =
+    capAtSunset ||
+    (walkPlan?.kind === 'sun-loop' &&
+      activeCandidates.some((c) => c.crossesSunset)) ||
+    (daylightTimeline?.phase === 'daylight' &&
+      remainingDaylightMs !== null &&
+      remainingDaylightMs > 0 &&
+      remainingDaylightMs < 60 * MINUTE_MS);
+
   return (
     <div className="sun-walk-shell">
       <div
@@ -664,7 +887,10 @@ export function SunMap() {
 
           <SunLoopPresetBar
             activeMinutes={activeLoopMinutes}
+            showUntilSunsetChip={showUntilSunsetChip}
+            capAtSunset={capAtSunset}
             onSelectPreset={handleSelectLoopPreset}
+            onToggleUntilSunset={handleToggleUntilSunset}
           />
 
           {status.ready && (
@@ -687,25 +913,42 @@ export function SunMap() {
         )}
       </div>
 
-      <FieldDebugPanel
-        activeSegmentId={activeSegmentId}
-        activeSegmentState={activeSegmentState}
-        snapshotTimestampMs={status.timestampMs}
-      />
+      <div className="sun-map-bottom-stack">
+        <FieldDebugPanel
+          activeSegmentId={activeSegmentId}
+          activeSegmentState={activeSegmentState}
+          snapshotTimestampMs={status.timestampMs}
+        />
 
-      <RouteCandidatesTray
-        candidates={activeCandidates}
-        hasPlannedRoute={walkPlan !== null}
-        avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
-        selectedIndex={selectedCandidateIndex}
-        ariaLabel={
-          walkPlan?.kind === 'sun-loop'
-            ? 'Sun Loop candidates'
-            : 'Sunny Route candidates'
-        }
-        emptyKind={walkPlan?.kind === 'sun-loop' ? 'Sun Loop' : 'Sunny Route'}
-        onSelectCandidate={setSelectedCandidateIndex}
-      />
+        <RouteCandidatesTray
+          candidates={activeCandidates}
+          hasPlannedRoute={walkPlan !== null}
+          avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
+          selectedIndex={selectedCandidateIndex}
+          ariaLabel={
+            walkPlan?.kind === 'sun-loop'
+              ? 'Sun Loop candidates'
+              : 'Sunny Route candidates'
+          }
+          emptyKind={walkPlan?.kind === 'sun-loop' ? 'Sun Loop' : 'Sunny Route'}
+          onSelectCandidate={setSelectedCandidateIndex}
+        />
+
+        <TimeScrubberBar
+          timeline={daylightTimeline}
+          nowTimestampMs={nowTimestampMs}
+          selectedTimestampMs={selectedTimestampMs}
+          departureMode={departureMode}
+          onLeaveNow={handleLeaveNow}
+          onScrubTimestamp={handleScrubTimestamp}
+        />
+
+        <footer className="sun-map-footer">
+          <span>{attribution.lidar}</span>
+          <span aria-hidden="true"> · </span>
+          <span>{attribution.osm}</span>
+        </footer>
+      </div>
 
       {searchTarget !== null && (
         <PlaceSearchSheet
@@ -718,12 +961,6 @@ export function SunMap() {
           onClose={handleCloseSearch}
         />
       )}
-
-      <footer className="sun-map-footer">
-        <span>{attribution.lidar}</span>
-        <span aria-hidden="true"> · </span>
-        <span>{attribution.osm}</span>
-      </footer>
     </div>
   );
 }
