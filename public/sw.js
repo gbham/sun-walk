@@ -1,8 +1,13 @@
-const CACHE_NAME = 'sun-walk-pwa-v1';
+const CACHE_NAME = 'sun-walk-pwa-v2';
 const CORE_SHELL_URLS = [
   '/',
   '/manifest.webmanifest',
   '/city-pack-manifest.json',
+  '/favicon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/apple-touch-icon.png',
 ];
 
 function isSameOriginUrl(url) {
