@@ -12,6 +12,7 @@ export const SHADE_COLOR = '#475569';
 export const ACTIVE_ROUTE_SUNLIT_COLOR = '#fbbf24';
 export const ACTIVE_ROUTE_SHADE_COLOR = '#334155';
 export const SUNNY_SIDE_CUE_COLOR = '#fef08a';
+export const LIVE_GPS_DOT_COLOR = '#2563eb';
 
 export const STREET_SEGMENTS_SOURCE_ID = 'street-segments';
 export const STREET_SEGMENTS_LAYER_ID = 'street-segments-sun';
@@ -19,6 +20,7 @@ export const ACTIVE_STREET_SEGMENT_LAYER_ID = 'street-segments-active';
 export const ACTIVE_ROUTE_SOURCE_ID = 'active-route';
 export const SUNNY_SIDE_CUES_SOURCE_ID = 'sunny-side-cues';
 export const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
+export const LIVE_GPS_SOURCE_ID = 'live-gps';
 
 export interface StreetSegmentFeature {
   type: 'Feature';
@@ -79,6 +81,18 @@ export interface RouteEndpointsFeatureCollection {
     properties: {
       kind: 'origin' | 'destination';
     };
+    geometry: {
+      type: 'Point';
+      coordinates: [number, number];
+    };
+  }>;
+}
+
+export interface LiveGpsFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
     geometry: {
       type: 'Point';
       coordinates: [number, number];
@@ -208,6 +222,27 @@ export function buildRouteEndpointsGeoJson(
     });
   }
   return { type: 'FeatureCollection', features };
+}
+
+export function buildLiveGpsGeoJson(
+  position: GeoPoint | null,
+): LiveGpsFeatureCollection {
+  if (!position) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'Point',
+          coordinates: [position.lon, position.lat],
+        },
+      },
+    ],
+  };
 }
 
 const BASEMAP_BACKGROUND_COLOR = '#f2f0ec';
@@ -343,6 +378,13 @@ export function createMutedBasemapStyle(
           features: [],
         },
       },
+      [LIVE_GPS_SOURCE_ID]: {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
     },
     layers: [
       {
@@ -467,6 +509,27 @@ export function createMutedBasemapStyle(
             '#0284c7',
             '#dc2626',
           ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
+        },
+      },
+      {
+        id: 'live-gps-halo',
+        type: 'circle',
+        source: LIVE_GPS_SOURCE_ID,
+        paint: {
+          'circle-radius': 15,
+          'circle-color': LIVE_GPS_DOT_COLOR,
+          'circle-opacity': 0.22,
+        },
+      },
+      {
+        id: 'live-gps-dot',
+        type: 'circle',
+        source: LIVE_GPS_SOURCE_ID,
+        paint: {
+          'circle-radius': 7.5,
+          'circle-color': LIVE_GPS_DOT_COLOR,
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2.5,
         },

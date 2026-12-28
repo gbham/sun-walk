@@ -3,6 +3,8 @@ import {
   type CityPackInfo,
   type PlaceSearchRequest,
   type PlaceSearchResult,
+  type ReplannedWalk,
+  type ReplanWalkRequest,
   type SunLoopPlan,
   type SunLoopRequest,
   type SunMapSnapshot,
@@ -18,6 +20,7 @@ export type PlannerWorkerRequest =
   | { id: number; type: 'evaluate-sun-map'; timestampMs: number }
   | { id: number; type: 'plan-sunny-routes'; request: SunnyRouteRequest }
   | { id: number; type: 'plan-sun-loops'; request: SunLoopRequest }
+  | { id: number; type: 'replan-walk'; request: ReplanWalkRequest }
   | { id: number; type: 'search-places'; request: PlaceSearchRequest }
   | {
       id: number;
@@ -30,6 +33,7 @@ export type PlannerWorkerResponse =
   | { id: number; ok: true; type: 'sun-map'; snapshot: SunMapSnapshot }
   | { id: number; ok: true; type: 'sunny-routes'; plan: SunnyRoutePlan }
   | { id: number; ok: true; type: 'sun-loops'; plan: SunLoopPlan }
+  | { id: number; ok: true; type: 'replanned-walk'; result: ReplannedWalk }
   | {
       id: number;
       ok: true;
@@ -90,6 +94,13 @@ export function createPlannerWorkerHandler(): (
             ok: true,
             type: 'sun-loops',
             plan: planner.planSunLoops(request.request),
+          };
+        case 'replan-walk':
+          return {
+            id: request.id,
+            ok: true,
+            type: 'replanned-walk',
+            result: planner.replanWalk(request.request),
           };
         case 'search-places':
           return {
