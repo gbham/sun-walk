@@ -181,6 +181,7 @@ interface RouteCandidatesTrayProps {
   ariaLabel?: string;
   emptyKind?: 'Sunny Route' | 'Sun Loop';
   onSelectCandidate: (index: number) => void;
+  onStartWalk?: () => void;
 }
 
 export function RouteCandidatesTray({
@@ -191,6 +192,7 @@ export function RouteCandidatesTray({
   ariaLabel = 'Sunny Route candidates',
   emptyKind = 'Sunny Route',
   onSelectCandidate,
+  onStartWalk,
 }: RouteCandidatesTrayProps) {
   if (candidates.length === 0) {
     if (!hasPlannedRoute) return null;
@@ -252,6 +254,16 @@ export function RouteCandidatesTray({
           );
         })}
       </div>
+      {onStartWalk && (
+        <button
+          type="button"
+          className="start-walk-btn"
+          data-testid="start-walk-button"
+          onClick={onStartWalk}
+        >
+          Start Sun Walk
+        </button>
+      )}
     </section>
   );
 }

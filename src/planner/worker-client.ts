@@ -3,6 +3,8 @@ import type {
   DaylightTimeline,
   PlaceSearchRequest,
   PlaceSearchResult,
+  ReplannedWalk,
+  ReplanWalkRequest,
   SunLoopPlan,
   SunLoopRequest,
   SunMapSnapshot,
@@ -22,6 +24,7 @@ export interface PlannerWorkerClient {
   evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot>;
   planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan>;
   planSunLoops(request: SunLoopRequest): Promise<SunLoopPlan>;
+  replanWalk(request: ReplanWalkRequest): Promise<ReplannedWalk>;
   searchPlaces(request: PlaceSearchRequest): Promise<PlaceSearchResult[]>;
   suggestSunlitPlaces(
     request: SunlitSuggestionsRequest,
@@ -140,6 +143,18 @@ export function createPlannerWorkerClient(): PlannerWorkerClient {
         throw new Error('Unexpected worker response for plan-sun-loops');
       }
       return response.plan;
+    },
+
+    async replanWalk(request: ReplanWalkRequest): Promise<ReplannedWalk> {
+      const response = await send({
+        id: nextId++,
+        type: 'replan-walk',
+        request,
+      });
+      if (!response.ok || response.type !== 'replanned-walk') {
+        throw new Error('Unexpected worker response for replan-walk');
+      }
+      return response.result;
     },
 
     async searchPlaces(

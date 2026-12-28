@@ -173,6 +173,7 @@ body,
   color: #0f172a;
 }
 
+
 .sun-map-bottom-stack {
   position: absolute;
   left: 8px;
@@ -185,7 +186,128 @@ body,
 }
 
 .route-candidates-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   pointer-events: auto;
+}
+
+.start-walk-btn {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  padding: 9px 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+}
+
+.active-walk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 2px solid #f59e0b;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  pointer-events: auto;
+}
+
+.active-walk-info {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.active-walk-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.active-walk-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.active-walk-clock {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.active-walk-clock--expired {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.active-walk-metrics {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: #475569;
+}
+
+.active-walk-label,
+.active-walk-duration {
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.active-walk-sunlit {
+  font-weight: 600;
+  color: #b45309;
+}
+
+.active-walk-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.replan-walk-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.replan-walk-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.end-walk-btn {
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 8px 10px;
+  cursor: pointer;
 }
 
 .route-candidates-list {
@@ -547,6 +669,7 @@ body,
 }
 
 .field-debug-trigger {
+  align-self: flex-end;
   padding: 5px 9px;
   border: 1px solid rgba(100, 116, 139, 0.35);
   border-radius: 999px;
