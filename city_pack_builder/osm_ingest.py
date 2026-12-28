@@ -268,6 +268,50 @@ def _tags_to_dict(osm_tags: Any) -> dict[str, str]:
     return {t.k: t.v for t in osm_tags}
 
 
+def _stitch_outer_rings(way_refs_list: Sequence[Sequence[int]]) -> list[list[int]]:
+    """Stitch one or more OSM outer way node-ref sequences into closed rings."""
+    rings: list[list[int]] = []
+    open_chains: list[list[int]] = []
+    for refs in way_refs_list:
+        if len(refs) < 2:
+            continue
+        if refs[0] == refs[-1] and len(refs) >= 4:
+            rings.append(list(refs))
+        else:
+            open_chains.append(list(refs))
+
+    while open_chains:
+        chain = open_chains.pop(0)
+        progressed = True
+        while progressed and chain[0] != chain[-1]:
+            progressed = False
+            for idx, other in enumerate(open_chains):
+                if other[0] == chain[-1]:
+                    chain.extend(other[1:])
+                    open_chains.pop(idx)
+                    progressed = True
+                    break
+                if other[-1] == chain[-1]:
+                    chain.extend(reversed(other[:-1]))
+                    open_chains.pop(idx)
+                    progressed = True
+                    break
+                if other[-1] == chain[0]:
+                    chain = other[:-1] + chain
+                    open_chains.pop(idx)
+                    progressed = True
+                    break
+                if other[0] == chain[0]:
+                    chain = list(reversed(other[1:])) + chain
+                    open_chains.pop(idx)
+                    progressed = True
+                    break
+        if len(chain) >= 4 and chain[0] == chain[-1]:
+            rings.append(chain)
+
+    return rings
+
+
 def ingest_osm_pbf(
     pbf_path: Path,
     *,
@@ -282,9 +326,33 @@ def ingest_osm_pbf(
 
     walkable_ways: list[tuple[list[int], bool, bool, float, str | None]] = []
     building_way_refs: list[list[int]] = []
+    multipolygon_outer_way_ids: list[list[int]] = []
+    needed_mp_way_ids: set[int] = set()
     place_way_refs: list[tuple[str, PlaceCategory, list[int]]] = []
     node_way_count: dict[int, int] = {}
     needed_node_ids: set[int] = set()
+
+    if extract_buildings:
+        class _RelationScanner(osmium.SimpleHandler):
+            def relation(self, r: Any) -> None:
+                tags = _tags_to_dict(r.tags)
+                if tags.get("type", "").strip().lower() != "multipolygon":
+                    return
+                bldg = tags.get("building", "").strip().lower()
+                if not bldg or bldg in {"no", "false"}:
+                    return
+                outer_ids = [
+                    m.ref
+                    for m in r.members
+                    if m.type == "w" and m.role in {"outer", ""}
+                ]
+                if outer_ids:
+                    multipolygon_outer_way_ids.append(outer_ids)
+                    needed_mp_way_ids.update(outer_ids)
+
+        _RelationScanner().apply_file(str(pbf_path))
+
+    mp_way_refs: dict[int, list[int]] = {}
 
     class _WayScanner(osmium.SimpleHandler):
         def way(self, w: Any) -> None:
@@ -303,6 +371,9 @@ def ingest_osm_pbf(
                     needed_node_ids.add(nid)
 
             if extract_buildings:
+                if w.id in needed_mp_way_ids:
+                    mp_way_refs[w.id] = refs
+                    needed_node_ids.update(refs)
                 bldg = tags.get("building", "").strip().lower()
                 if bldg and bldg not in {"no", "false"} and len(refs) >= 4 and refs[0] == refs[-1]:
                     building_way_refs.append(refs)
@@ -315,6 +386,13 @@ def ingest_osm_pbf(
                 needed_node_ids.update(refs)
 
     _WayScanner().apply_file(str(pbf_path))
+
+    # Assemble multipolygon building outer rings from member ways
+    for outer_ids in multipolygon_outer_way_ids:
+        segments_refs = [mp_way_refs[wid] for wid in outer_ids if wid in mp_way_refs]
+        for ring_refs in _stitch_outer_rings(segments_refs):
+            if len(ring_refs) >= 4:
+                building_way_refs.append(ring_refs)
 
     node_coords: dict[int, tuple[float, float]] = {}
     raw_places: list[PlaceEntry] = []
@@ -379,6 +457,13 @@ def ingest_osm_pbf(
             for i in range(1, len(valid_chain) - 1):
                 if node_way_count.get(valid_chain[i], 0) >= 2:
                     split_indices.append(i)
+            # Closed loop with no intermediate intersections: split at midpoint so it isn't dropped
+            if (
+                len(split_indices) == 1
+                and valid_chain[0] == valid_chain[-1]
+                and len(valid_chain) >= 3
+            ):
+                split_indices.append(len(valid_chain) // 2)
             split_indices.append(len(valid_chain) - 1)
 
             for s_idx, e_idx in zip(split_indices, split_indices[1:]):
@@ -432,21 +517,31 @@ def ingest_osm_pbf(
                 PlaceEntry(name=place_name, category=category, lat=avg_lat, lon=avg_lon)
             )
 
-    # Add named streets to gazetteer (one representative point per street name)
+    # Deduplicate non-street places first so squares/miradouros aren't duplicated as streets
+    deduped: dict[tuple[PlaceCategory, str], PlaceEntry] = {}
+    specific_names: set[str] = set()
+    for entry in raw_places:
+        norm = entry.name.casefold()
+        key = (entry.category, norm)
+        if key not in deduped:
+            deduped[key] = entry
+            if entry.category != "street":
+                specific_names.add(norm)
+
+    # Add named streets to gazetteer (skip names already classified as square/landmark/etc.)
     for street_name, pts in street_coords.items():
+        norm = street_name.casefold()
+        if norm in specific_names:
+            continue
         mid_lat = sum(p[0] for p in pts) / len(pts)
         mid_lon = sum(p[1] for p in pts) / len(pts)
         if _in_bounds(mid_lat, mid_lon):
-            raw_places.append(
-                PlaceEntry(name=street_name, category="street", lat=mid_lat, lon=mid_lon)
-            )
+            key = ("street", norm)
+            if key not in deduped:
+                deduped[key] = PlaceEntry(
+                    name=street_name, category="street", lat=mid_lat, lon=mid_lon
+                )
 
-    # Deduplicate places deterministically by (category, casefolded name)
-    deduped: dict[tuple[PlaceCategory, str], PlaceEntry] = {}
-    for entry in raw_places:
-        key = (entry.category, entry.name.casefold())
-        if key not in deduped:
-            deduped[key] = entry
     places = sorted(deduped.values(), key=lambda p: (p.category, p.name.casefold()))
 
     # Resolve building footprints clipped to boundary

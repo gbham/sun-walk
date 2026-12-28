@@ -201,10 +201,14 @@ def load_dgt_laz_surface(
         for path in files:
             with laspy.open(path) as reader:
                 header = reader.header
+                if header.point_count == 0:
+                    continue
                 min_x = min(min_x, float(header.x_min))
                 min_y = min(min_y, float(header.y_min))
                 max_x = max(max_x, float(header.x_max))
                 max_y = max(max_y, float(header.y_max))
+        if not math.isfinite(min_x):
+            raise ValueError(f"All LAS/LAZ files in {laz_dir} contain 0 points")
 
     origin_x = math.floor(min_x / cell_size_m) * cell_size_m
     origin_y = math.floor(min_y / cell_size_m) * cell_size_m
@@ -302,19 +306,38 @@ def load_dgt_geotiff_surface(
             "Install optional ingest dependencies with: pip install -e '.[ingest]'"
         ) from exc
 
+    from pyproj import CRS
+
+    expected_crs = CRS.from_user_input(crs)
     mdt_files = _discover_files(mdt_dir, (".tif", ".tiff"))
     mds_files = _discover_files(mds_dir, (".tif", ".tiff"))
 
     res = (float(cell_size_m), float(cell_size_m)) if cell_size_m is not None else None
 
+    def _validate_crs(datasets: list[Any], label: str) -> None:
+        for ds in datasets:
+            if ds.crs is None or CRS.from_user_input(ds.crs) != expected_crs:
+                raise ValueError(
+                    f"{label} tile {ds.name} has CRS {ds.crs!r}, expected {crs}"
+                )
+
     mdt_datasets = [rasterio.open(p) for p in mdt_files]
     try:
-        mdt_nodata = mdt_datasets[0].nodata
-        mdt_mosaic, mdt_transform = merge(mdt_datasets, res=res)
+        _validate_crs(mdt_datasets, "MDT")
+        mdt_mosaic, mdt_transform = merge(
+            mdt_datasets,
+            res=res,
+            nodata=np.nan,
+            dtype="float32",
+        )
         mdt_band = mdt_mosaic[0].astype(np.float32)
         out_rows, out_cols = mdt_band.shape
         res_x = abs(float(mdt_transform.a))
         res_y = abs(float(mdt_transform.e))
+        if abs(res_x - res_y) > 1e-6:
+            raise ValueError(
+                f"MDT raster has non-square pixels ({res_x}m x {res_y}m); specify cell_size_m to resample"
+            )
         left = float(mdt_transform.c)
         top = float(mdt_transform.f)
         right = left + out_cols * res_x
@@ -324,17 +347,17 @@ def load_dgt_geotiff_surface(
             ds.close()
 
     mdt_valid = np.isfinite(mdt_band)
-    if mdt_nodata is not None and math.isfinite(float(mdt_nodata)):
-        mdt_valid &= mdt_band != np.float32(mdt_nodata)
     mdt_filled = _fill_voids_iterative(mdt_band, mdt_valid)
 
     mds_datasets = [rasterio.open(p) for p in mds_files]
     try:
-        mds_nodata = mds_datasets[0].nodata
+        _validate_crs(mds_datasets, "MDS")
         mds_mosaic, _ = merge(
             mds_datasets,
             bounds=(left, bottom, right, top),
             res=(res_x, res_y),
+            nodata=np.nan,
+            dtype="float32",
         )
         mds_band = mds_mosaic[0].astype(np.float32)
     finally:
@@ -350,8 +373,6 @@ def load_dgt_geotiff_surface(
         mds_band = aligned
 
     mds_valid = np.isfinite(mds_band)
-    if mds_nodata is not None and math.isfinite(float(mds_nodata)):
-        mds_valid &= mds_band != np.float32(mds_nodata)
     mds_clean = np.where(mds_valid, np.maximum(mdt_filled, mds_band), mdt_filled)
 
     if building_footprints is not None:

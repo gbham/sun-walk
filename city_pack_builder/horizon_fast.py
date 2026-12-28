@@ -140,7 +140,13 @@ def compute_points_horizon_profiles_fast(
                 pos = dz > 0.0
                 if np.any(pos):
                     ib_idx = active_idx[in_bounds][pos]
-                    tan_val = (dz[pos] / dist[in_bounds][pos]).astype(np.float32)
+                    dist_pos = dist[in_bounds][pos]
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        tan_val = np.where(
+                            dist_pos > 0.0,
+                            dz[pos] / dist_pos,
+                            np.inf,
+                        ).astype(np.float32)
                     max_tan[ib_idx] = np.maximum(max_tan[ib_idx], tan_val)
 
             if np.any(exited):

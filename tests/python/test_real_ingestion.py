@@ -37,6 +37,7 @@ def _write_osm_pbf(
     *,
     nodes: list[tuple[int, float, float, dict[str, str]]],
     ways: list[tuple[int, list[int], dict[str, str]]],
+    relations: list[tuple[int, list[tuple[str, int, str]], dict[str, str]]] = (),
 ) -> Path:
     """Write a real .osm.pbf file using osmium.SimpleWriter."""
     writer = osmium.SimpleWriter(str(path))
@@ -54,6 +55,14 @@ def _write_osm_pbf(
                 osmium.osm.mutable.Way(
                     id=wid,
                     nodes=refs,
+                    tags=tags,
+                )
+            )
+        for rid, members, tags in relations:
+            writer.add_relation(
+                osmium.osm.mutable.Relation(
+                    id=rid,
+                    members=members,
                     tags=tags,
                 )
             )
@@ -506,3 +515,96 @@ def test_cli_rejects_invalid_real_data_flag_combinations(tmp_path: Path) -> None
     )
     assert both_lidar.returncode != 0
     assert "Cannot combine" in both_lidar.stderr
+
+    fake_json = tmp_path / "fixture.json"
+    fake_json.write_text("{}", encoding="utf-8")
+    input_with_dgt = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "city_pack_builder",
+            "--input",
+            str(fake_json),
+            "--dgt-laz-dir",
+            str(tmp_path),
+            "--output",
+            str(tmp_path / "out.swpk"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert input_with_dgt.returncode != 0
+    assert "cannot be used with --input" in input_with_dgt.stderr
+
+
+def test_osm_ingest_handles_multipolygon_buildings_closed_loops_and_square_dedup(
+    tmp_path: Path,
+) -> None:
+    pbf_path = tmp_path / "multipolygon_and_loop.osm.pbf"
+    nodes = [
+        # Closed pedestrian square loop (Praça): 1 -> 2 -> 3 -> 4 -> 1
+        (1, 38.7110, -9.1370, {}),
+        (2, 38.7110, -9.1365, {}),
+        (3, 38.7114, -9.1365, {}),
+        (4, 38.7114, -9.1370, {}),
+        # Multipolygon building outer ring split across 2 ways: (10->11->12) + (12->13->10)
+        (10, 38.7120, -9.1370, {}),
+        (11, 38.7120, -9.1366, {}),
+        (12, 38.7123, -9.1366, {}),
+        (13, 38.7123, -9.1370, {}),
+    ]
+    ways = [
+        (
+            100,
+            [1, 2, 3, 4, 1],
+            {"highway": "pedestrian", "area": "yes", "name": "Praça da Figueira"},
+        ),
+        (201, [10, 11, 12], {}),
+        (202, [12, 13, 10], {}),
+    ]
+    relations = [
+        (
+            300,
+            [("w", 201, "outer"), ("w", 202, "outer")],
+            {"type": "multipolygon", "building": "yes"},
+        )
+    ]
+    _write_osm_pbf(pbf_path, nodes=nodes, ways=ways, relations=relations)
+
+    result = ingest_osm_pbf(pbf_path, clip_to_lisbon=True, extract_buildings=True)
+
+    # Closed loop split into 2 valid Street Segments instead of dropped
+    assert len(result.segments) == 2
+    # Multipolygon building outer ring stitched into 1 building footprint
+    assert len(result.building_footprints) == 1
+    assert len(result.building_footprints[0]) == 5
+    # Praça da Figueira appears once as square, not duplicated as street
+    praca_entries = [p for p in result.places if p.name == "Praça da Figueira"]
+    assert len(praca_entries) == 1
+    assert praca_entries[0].category == "square"
+
+
+def test_geotiff_ingestion_rejects_wrong_crs(tmp_path: Path) -> None:
+    mdt_dir = tmp_path / "mdt"
+    mds_dir = tmp_path / "mds"
+    mdt_dir.mkdir()
+    mds_dir.mkdir()
+
+    arr = np.full((10, 10), 10.0, dtype=np.float32)
+    profile = {
+        "driver": "GTiff",
+        "height": 10,
+        "width": 10,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": from_origin(-9.14, 38.72, 0.0001, 0.0001),
+    }
+    with rasterio.open(mdt_dir / "bad.tif", "w", **profile) as dst:
+        dst.write(arr, 1)
+    with rasterio.open(mds_dir / "bad.tif", "w", **profile) as dst:
+        dst.write(arr, 1)
+
+    with pytest.raises(ValueError, match="expected EPSG:3763"):
+        load_dgt_geotiff_surface(mdt_dir, mds_dir)

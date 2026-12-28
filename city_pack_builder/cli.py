@@ -151,11 +151,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _validate_real_data_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.osm_pbf is None:
-        return
     has_laz = args.dgt_laz_dir is not None
     has_mdt = args.dgt_mdt_dir is not None
     has_mds = args.dgt_mds_dir is not None
+    if args.osm_pbf is None:
+        if has_laz or has_mdt or has_mds:
+            parser.error(
+                "--dgt-* options require --osm-pbf and cannot be used with --input"
+            )
+        return
     if has_laz and (has_mdt or has_mds):
         parser.error("Cannot combine --dgt-laz-dir with --dgt-mdt-dir/--dgt-mds-dir")
     if not has_laz and not (has_mdt and has_mds):
