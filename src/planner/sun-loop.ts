@@ -78,11 +78,11 @@ export interface SunLoopPlan {
   candidates: SunLoopCandidate[];
 }
 
-interface TimedSegmentTraversal extends SegmentTraversal {
+export interface TimedSegmentTraversal extends SegmentTraversal {
   durationSeconds: number;
 }
 
-interface PlanarSegment {
+export interface PlanarSegment {
   segmentId: number;
   startNode: number;
   endNode: number;
@@ -94,7 +94,7 @@ interface PlanarSegment {
   dy: number;
 }
 
-interface LoopSearchState {
+export interface LoopSearchState {
   node: number;
   cost: number;
   elapsedSeconds: number;
@@ -103,7 +103,7 @@ interface LoopSearchState {
   viaSegmentId: number;
 }
 
-interface LoopPlanContext {
+export interface LoopPlanContext {
   graph: RoutingGraph;
   planarSegments: readonly PlanarSegment[];
   solarCache: MinuteSolarCache;
@@ -111,7 +111,7 @@ interface LoopPlanContext {
   preferences: WalkPreferences;
 }
 
-function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
+export function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
   const { pack } = graph;
   const centerLat = pack.center.lat;
   const centerLon = pack.center.lon;
@@ -256,7 +256,7 @@ function getDirectedDurationSeconds(
   ).durationSeconds;
 }
 
-function reconstructSegments(
+export function reconstructSegments(
   goalState: LoopSearchState,
   graph: RoutingGraph,
 ): TimedSegmentTraversal[] {
@@ -451,7 +451,7 @@ function evaluateSegmentStepCost(
   };
 }
 
-function runShortestTree(
+export function runShortestTree(
   ctx: LoopPlanContext,
   startNode: number,
   goalNode: number | null,
@@ -636,7 +636,7 @@ function findBlockDetour(
     : null;
 }
 
-function expandLoopToMinDuration(
+export function expandLoopToMinDuration(
   ctx: LoopPlanContext,
   initialSegments: TimedSegmentTraversal[],
   bodyMinSec: number,

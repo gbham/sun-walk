@@ -42,6 +42,14 @@ import {
   type SunLoopPlan,
   type SunLoopRequest,
 } from './sun-loop';
+import {
+  replanWalkOnGraph,
+  type ReplannedWalk,
+  type ReplanReturnMode,
+  type ReplanSunLoopRequest,
+  type ReplanSunnyRouteRequest,
+  type ReplanWalkRequest,
+} from './replan';
 
 export {
   MIN_SUNLIT_ELEVATION_DEG,
@@ -57,6 +65,11 @@ export {
   type SunLoopDurationMinutes,
   type SunLoopPlan,
   type SunLoopRequest,
+  type ReplannedWalk,
+  type ReplanReturnMode,
+  type ReplanSunLoopRequest,
+  type ReplanSunnyRouteRequest,
+  type ReplanWalkRequest,
   type SunnyRouteCandidate,
   type SunnyRoutePlan,
   type SunnyRouteProfile,
@@ -89,6 +102,7 @@ export interface WalkPlanner {
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
   planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
   planSunLoops(request: SunLoopRequest): SunLoopPlan;
+  replanWalk(request: ReplanWalkRequest): ReplannedWalk;
   searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[];
   suggestSunlitPlaces(
     request: SunlitSuggestionsRequest,
@@ -139,6 +153,10 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
 
     planSunLoops(request: SunLoopRequest): SunLoopPlan {
       return planSunLoopsOnGraph(routingGraph, request);
+    },
+
+    replanWalk(request: ReplanWalkRequest): ReplannedWalk {
+      return replanWalkOnGraph(routingGraph, request);
     },
 
     searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[] {

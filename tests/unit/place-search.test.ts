@@ -232,7 +232,7 @@ describe('Walk Planner seam — local place search and nearby Sunlit suggestions
       style.layers
         .filter((layer) => layer.type === 'circle')
         .map((layer) => layer.id),
-    ).toEqual(['route-endpoints-circle']);
+    ).toEqual(['route-endpoints-circle', 'live-gps-halo', 'live-gps-dot']);
   });
 
   it('serves search-places and suggest-sunlit-places across the Worker protocol boundary', () => {
