@@ -11,8 +11,8 @@ import {
   type WalkPreferences,
 } from './sunny-route';
 import {
-  buildPlanarSegments,
   expandLoopToMinDuration,
+  getPlanarSegments,
   reconstructSegments,
   runShortestTree,
   SUN_LOOP_DURATION_SLACK,
@@ -132,10 +132,18 @@ function replanSunLoopOnGraph(
     pack.center.lat,
     pack.center.lon,
   );
-  const currentNode = findNearestNode(pack, request.currentPosition);
-  const startNode = findNearestNode(pack, request.originalStart);
+  const currentNode = findNearestNode(
+    pack,
+    request.currentPosition,
+    graph.spatialIndex,
+  );
+  const startNode = findNearestNode(
+    pack,
+    request.originalStart,
+    graph.spatialIndex,
+  );
   const solarCache = createMinuteSolarCache(pack);
-  const planarSegments = buildPlanarSegments(graph);
+  const planarSegments = getPlanarSegments(graph);
   const ctx: LoopPlanContext = {
     graph,
     planarSegments,

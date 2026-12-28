@@ -1,12 +1,13 @@
 import type { GeoPoint } from '../city-pack/format';
 import { findDaylightWindow } from './daylight';
+import { MinHeap } from './min-heap';
 import { evaluateSegmentAtSolar } from './segment-sun';
 import {
   createMinuteSolarCache,
   evaluateWalkTraversals,
   findNearestNode,
+  heuristicSecondsToNode,
   isNodeInShade,
-  popMinCostState,
   shadeStretchPenalty,
   type MinuteSolarCache,
   type RoutingGraph,
@@ -32,7 +33,6 @@ export const PARALLEL_CORRIDOR_THRESHOLD_METERS = 40;
 const PARALLEL_CORRIDOR_ALIGNMENT_MIN = 0.5;
 const PARALLEL_CORRIDOR_PENALTY_WEIGHT = 8.0;
 const LOOP_SHADE_WEIGHT = 4.0;
-const METERS_PER_DEG_LAT = 111_320;
 
 export type CompassSector = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
 
@@ -95,6 +95,10 @@ export interface PlanarSegment {
   ay: number;
   bx: number;
   by: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
   dx: number;
   dy: number;
 }
@@ -117,24 +121,18 @@ export interface LoopPlanContext {
   sunsetTimestampMs: number | null;
 }
 
-export function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
-  const { pack } = graph;
-  const centerLat = pack.center.lat;
-  const centerLon = pack.center.lon;
-  const metersPerLon =
-    METERS_PER_DEG_LAT * Math.cos((centerLat * Math.PI) / 180);
+const planarSegmentsCache = new WeakMap<RoutingGraph, PlanarSegment[]>();
 
+export function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
+  const { pack, nodeX, nodeY } = graph;
   const result: PlanarSegment[] = new Array(pack.segmentCount);
   for (let i = 0; i < pack.segmentCount; i++) {
     const startNode = pack.segmentStartNode[i];
     const endNode = pack.segmentEndNode[i];
-    const ax =
-      (pack.nodeLonE6[startNode] / 1_000_000 - centerLon) * metersPerLon;
-    const ay =
-      (pack.nodeLatE6[startNode] / 1_000_000 - centerLat) * METERS_PER_DEG_LAT;
-    const bx = (pack.nodeLonE6[endNode] / 1_000_000 - centerLon) * metersPerLon;
-    const by =
-      (pack.nodeLatE6[endNode] / 1_000_000 - centerLat) * METERS_PER_DEG_LAT;
+    const ax = nodeX[startNode];
+    const ay = nodeY[startNode];
+    const bx = nodeX[endNode];
+    const by = nodeY[endNode];
     const vx = bx - ax;
     const vy = by - ay;
     const len = Math.hypot(vx, vy) || 1;
@@ -146,11 +144,24 @@ export function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
       ay,
       bx,
       by,
+      minX: ax < bx ? ax : bx,
+      maxX: ax > bx ? ax : bx,
+      minY: ay < by ? ay : by,
+      maxY: ay > by ? ay : by,
       dx: vx / len,
       dy: vy / len,
     };
   }
   return result;
+}
+
+export function getPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
+  let cached = planarSegmentsCache.get(graph);
+  if (!cached) {
+    cached = buildPlanarSegments(graph);
+    planarSegmentsCache.set(graph, cached);
+  }
+  return cached;
 }
 
 function pointToSegmentDistance(
@@ -202,6 +213,15 @@ function computeParallelCorridorPenalty(
       candidate.startNode === ref.endNode ||
       candidate.endNode === ref.startNode ||
       candidate.endNode === ref.endNode
+    ) {
+      continue;
+    }
+
+    if (
+      candidate.maxX + PARALLEL_CORRIDOR_THRESHOLD_METERS < ref.minX ||
+      ref.maxX + PARALLEL_CORRIDOR_THRESHOLD_METERS < candidate.minX ||
+      candidate.maxY + PARALLEL_CORRIDOR_THRESHOLD_METERS < ref.minY ||
+      ref.maxY + PARALLEL_CORRIDOR_THRESHOLD_METERS < candidate.minY
     ) {
       continue;
     }
@@ -298,25 +318,26 @@ function findFastestShadedExit(
   exitSegments: TimedSegmentTraversal[];
   exitDurationSeconds: number;
 } | null {
-  const { pack, adjacency } = graph;
-  const bestCost = new Float64Array(pack.nodeCount).fill(
-    Number.POSITIVE_INFINITY,
-  );
-  const queue: LoopSearchState[] = [
-    {
-      node: originNode,
-      cost: 0,
-      elapsedSeconds: 0,
-      continuousShadeSeconds: 0,
-      parent: null,
-      viaSegmentId: -1,
-    },
-  ];
-  bestCost[originNode] = 0;
+  const { adjacency } = graph;
+  const bestCost = new Map<number, number>();
+  const heap = new MinHeap<LoopSearchState>();
+  const startState: LoopSearchState = {
+    node: originNode,
+    cost: 0,
+    elapsedSeconds: 0,
+    continuousShadeSeconds: 0,
+    parent: null,
+    viaSegmentId: -1,
+  };
+  bestCost.set(originNode, 0);
+  heap.push(startState, 0);
 
-  while (queue.length > 0) {
-    const current = popMinCostState(queue)!;
-    if (current.cost > bestCost[current.node] + 1e-6) continue;
+  while (heap.size > 0) {
+    const current = heap.pop()!;
+    const currentBest = bestCost.get(current.node);
+    if (currentBest !== undefined && current.cost > currentBest + 1e-6) {
+      continue;
+    }
 
     const arrivalMs = departureTimestampMs + current.elapsedSeconds * 1000;
     if (
@@ -343,16 +364,20 @@ function findFastestShadedExit(
         current.cost +
         seg.durationSeconds +
         computeTerrainPenaltySeconds(seg, preferences);
-      if (nextCost < bestCost[seg.toNode] - 1e-6) {
-        bestCost[seg.toNode] = nextCost;
-        queue.push({
-          node: seg.toNode,
-          cost: nextCost,
-          elapsedSeconds: nextElapsed,
-          continuousShadeSeconds: nextElapsed,
-          parent: current,
-          viaSegmentId: seg.segmentId,
-        });
+      const prevBest = bestCost.get(seg.toNode);
+      if (prevBest === undefined || nextCost < prevBest - 1e-6) {
+        bestCost.set(seg.toNode, nextCost);
+        heap.push(
+          {
+            node: seg.toNode,
+            cost: nextCost,
+            elapsedSeconds: nextElapsed,
+            continuousShadeSeconds: nextElapsed,
+            parent: current,
+            viaSegmentId: seg.segmentId,
+          },
+          nextCost,
+        );
       }
     }
   }
@@ -469,7 +494,7 @@ export function runShortestTree(
 ): Map<number, LoopSearchState> {
   const { adjacency } = ctx.graph;
   const bestByNode = new Map<number, LoopSearchState>();
-  const queue: LoopSearchState[] = [];
+  const heap = new MinHeap<LoopSearchState>();
 
   const startState: LoopSearchState = {
     node: startNode,
@@ -480,10 +505,13 @@ export function runShortestTree(
     viaSegmentId: -1,
   };
   bestByNode.set(startNode, startState);
-  queue.push(startState);
+  heap.push(
+    startState,
+    goalNode !== null ? heuristicSecondsToNode(ctx.graph, startNode, goalNode) : 0,
+  );
 
-  while (queue.length > 0) {
-    const current = popMinCostState(queue)!;
+  while (heap.size > 0) {
+    const current = heap.pop()!;
     if (goalNode !== null && current.node === goalNode) {
       bestByNode.set(goalNode, current);
       return bestByNode;
@@ -501,6 +529,14 @@ export function runShortestTree(
       }
       const nextElapsed = current.elapsedSeconds + seg.durationSeconds;
       if (nextElapsed > maxElapsedSeconds) continue;
+
+      const h =
+        goalNode !== null
+          ? heuristicSecondsToNode(ctx.graph, seg.toNode, goalNode)
+          : 0;
+      if (goalNode !== null && nextElapsed + h > maxElapsedSeconds + 1e-6) {
+        continue;
+      }
 
       const arrivalMs = startTimestampMs + current.elapsedSeconds * 1000;
       const { nextShadeSeconds, stepCost } = evaluateSegmentStepCost(
@@ -524,7 +560,7 @@ export function runShortestTree(
           viaSegmentId: seg.segmentId,
         };
         bestByNode.set(seg.toNode, nextState);
-        queue.push(nextState);
+        heap.push(nextState, nextCost + h);
       }
     }
   }
@@ -565,9 +601,10 @@ function findBlockDetour(
   ];
 
   let best: DetourState | null = null;
+  let head = 0;
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  while (head < queue.length) {
+    const current = queue[head++];
     if (current.hops >= maxHops) continue;
 
     for (const seg of ctx.graph.adjacency[current.node]) {
@@ -848,7 +885,7 @@ export function planSunLoopsOnGraph(
   request: SunLoopRequest,
 ): SunLoopPlan {
   const { pack } = graph;
-  const originNode = findNearestNode(pack, request.origin);
+  const originNode = findNearestNode(pack, request.origin, graph.spatialIndex);
   const originPoint: GeoPoint = {
     lat: pack.nodeLatE6[originNode] / 1_000_000,
     lon: pack.nodeLonE6[originNode] / 1_000_000,
@@ -911,7 +948,7 @@ export function planSunLoopsOnGraph(
   }
 
   const solarCache = createMinuteSolarCache(pack);
-  const planarSegments = buildPlanarSegments(graph);
+  const planarSegments = getPlanarSegments(graph);
   const preferences: WalkPreferences = {
     avoidStairsAndSteepClimbs: request.avoidStairsAndSteepClimbs ?? false,
   };

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sun Walk">
+  <defs>
+    <linearGradient id="sun-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="55%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <linearGradient id="street-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="45%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+
+  <!-- High-contrast slate tile -->
+  <rect width="512" height="512" rx="112" fill="#0f172a" />
+
+  <!-- Subtle warm stone architectural framing -->
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="#f2f0ec" stroke-opacity="0.14" stroke-width="6" />
+
+  <!-- Soft sun halo -->
+  <circle cx="256" cy="176" r="102" fill="#f59e0b" fill-opacity="0.18" />
+
+  <!-- Sun disc -->
+  <circle cx="256" cy="176" r="66" fill="url(#sun-grad)" />
+
+  <!-- Shaded street-canyon blocks -->
+  <polygon points="72,428 72,276 212,276 154,428" fill="#1e293b" />
+  <polygon points="440,428 440,276 300,276 358,428" fill="#1e293b" />
+
+  <!-- Sunlit street perspective path -->
+  <polygon points="228,264 284,264 344,428 168,428" fill="url(#street-grad)" />
+
+  <!-- Crisp sunlit sidewalk highlight -->
+  <polygon points="248,264 264,264 278,428 234,428" fill="#f2f0ec" fill-opacity="0.9" />
+</svg>

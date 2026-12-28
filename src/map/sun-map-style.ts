@@ -22,13 +22,11 @@ export const SUNNY_SIDE_CUES_SOURCE_ID = 'sunny-side-cues';
 export const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
 export const LIVE_GPS_SOURCE_ID = 'live-gps';
 
-export interface StreetSegmentFeature {
+export interface StaticStreetSegmentFeature {
   type: 'Feature';
   id: number;
   properties: {
     segmentId: number;
-    sunlit: boolean;
-    sunnySide: StreetSegmentSunState['sunnySide'];
   };
   geometry: {
     type: 'LineString';
@@ -36,9 +34,9 @@ export interface StreetSegmentFeature {
   };
 }
 
-export interface StreetSegmentFeatureCollection {
+export interface StaticStreetSegmentFeatureCollection {
   type: 'FeatureCollection';
-  features: StreetSegmentFeature[];
+  features: StaticStreetSegmentFeature[];
 }
 
 export interface ActiveRouteFeatureCollection {
@@ -100,24 +98,17 @@ export interface LiveGpsFeatureCollection {
   }>;
 }
 
-export function buildStreetSegmentsGeoJson(
+export function buildStaticStreetSegmentsGeoJson(
   geometries: readonly StreetSegmentGeometry[],
-  states: readonly StreetSegmentSunState[],
-): StreetSegmentFeatureCollection {
-  const features: StreetSegmentFeature[] = geometries.map((geom, index) => {
-    const state = states[index] ?? {
-      segmentId: geom.segmentId,
-      sunlit: false,
-      sunnySide: 'none' as const,
-    };
-
-    return {
+): StaticStreetSegmentFeatureCollection {
+  const features: StaticStreetSegmentFeature[] = new Array(geometries.length);
+  for (let i = 0; i < geometries.length; i++) {
+    const geom = geometries[i];
+    features[i] = {
       type: 'Feature',
       id: geom.segmentId,
       properties: {
         segmentId: geom.segmentId,
-        sunlit: state.sunlit,
-        sunnySide: state.sunnySide,
       },
       geometry: {
         type: 'LineString',
@@ -127,12 +118,52 @@ export function buildStreetSegmentsGeoJson(
         ],
       },
     };
-  });
+  }
 
   return {
     type: 'FeatureCollection',
     features,
   };
+}
+
+export interface FeatureStateTarget {
+  setFeatureState(
+    feature: { source: string; id: number },
+    state: { sunlit: boolean },
+  ): void;
+}
+
+/**
+ * Diffs previous vs next sunlit flags and calls MapLibre setFeatureState only
+ * for Street Segments whose sunlit state changed (or all on first paint).
+ */
+export function applyStreetSegmentSunStates(
+  target: FeatureStateTarget,
+  states: readonly StreetSegmentSunState[],
+  previousSunlit: Uint8Array | null,
+): { nextSunlit: Uint8Array; updatedCount: number; sunlitCount: number } {
+  const count = states.length;
+  const isFirstPaint =
+    previousSunlit === null || previousSunlit.length !== count;
+  const nextSunlit = isFirstPaint ? new Uint8Array(count) : previousSunlit;
+  let updatedCount = 0;
+  let sunlitCount = 0;
+
+  for (let i = 0; i < count; i++) {
+    const seg = states[i];
+    const nextVal = seg.sunlit ? 1 : 0;
+    if (nextVal === 1) sunlitCount++;
+    if (isFirstPaint || nextSunlit[i] !== nextVal) {
+      nextSunlit[i] = nextVal;
+      target.setFeatureState(
+        { source: STREET_SEGMENTS_SOURCE_ID, id: seg.segmentId },
+        { sunlit: seg.sunlit },
+      );
+      updatedCount++;
+    }
+  }
+
+  return { nextSunlit, updatedCount, sunlitCount };
 }
 
 export function buildActiveRouteGeoJson(
@@ -434,7 +465,7 @@ export function createMutedBasemapStyle(
         paint: {
           'line-color': [
             'case',
-            ['get', 'sunlit'],
+            ['boolean', ['feature-state', 'sunlit'], false],
             SUNLIT_COLOR,
             SHADE_COLOR,
           ],

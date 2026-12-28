@@ -15,7 +15,7 @@ import {
 } from './daylight';
 import {
   azimuthToBin,
-  evaluateSegmentAtSolar,
+  evaluateAllSegmentsAtSolar,
   MIN_SUNLIT_ELEVATION_DEG,
   type StreetSegmentSunState,
   type SunnySide,
@@ -150,10 +150,7 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
         pack.center.lon,
       );
       const binIndex = azimuthToBin(azimuthDeg, pack.azimuthBins);
-      const segments: StreetSegmentSunState[] = new Array(pack.segmentCount);
-      for (let i = 0; i < pack.segmentCount; i++) {
-        segments[i] = evaluateSegmentAtSolar(pack, i, binIndex, elevationDeg);
-      }
+      const segments = evaluateAllSegmentsAtSolar(pack, binIndex, elevationDeg);
 
       return {
         timestampMs,
@@ -182,7 +179,12 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
     suggestSunlitPlaces(
       request: SunlitSuggestionsRequest,
     ): SunlitPlaceSuggestion[] {
-      return suggestSunlitPlacesInPack(pack, segmentsGeometry, request);
+      return suggestSunlitPlacesInPack(
+        pack,
+        segmentsGeometry,
+        request,
+        routingGraph.spatialIndex,
+      );
     },
   };
 }

@@ -38,6 +38,7 @@ body,
   flex-direction: column;
   gap: 4px;
   pointer-events: none;
+  z-index: 10;
 }
 
 .sun-map-hud {
@@ -46,8 +47,9 @@ body,
   gap: 4px;
   padding: 6px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.12);
   pointer-events: auto;
 }
 
@@ -183,6 +185,7 @@ body,
   flex-direction: column;
   gap: 6px;
   pointer-events: none;
+  z-index: 10;
 }
 
 .route-candidates-tray {
@@ -391,8 +394,9 @@ body,
   gap: 4px;
   padding: 6px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.95);
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.12);
   pointer-events: auto;
 }
 
@@ -620,8 +624,76 @@ body,
 }
 
 .sun-map-error {
-  font-size: 0.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  font-size: 0.78rem;
   color: #b91c1c;
+}
+
+.sun-map-error-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sun-map-retry-btn {
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid #dc2626;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.sun-map-retry-btn:hover {
+  background: #fee2e2;
+}
+
+.pack-loading-pill {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+  pointer-events: auto;
+}
+
+.pack-loading-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid rgba(251, 191, 36, 0.35);
+  border-top-color: #f59e0b;
+  animation: sun-walk-spin 0.8s linear infinite;
+}
+
+@keyframes sun-walk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pack-loading-spinner {
+    animation: none;
+    border-color: #f59e0b;
+  }
 }
 
 .location-fallback-notice {
@@ -785,7 +857,8 @@ body,
 .sun-map-footer {
   padding: 6px 10px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.06);
   font-size: 0.72rem;
   line-height: 1.3;
   color: #334155;
@@ -958,4 +1031,102 @@ body,
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+.route-mode-btn,
+.sun-loop-preset-btn,
+.place-search-trigger,
+.place-search-origin-btn,
+.leave-now-btn,
+.route-card,
+.start-walk-btn,
+.replan-walk-btn,
+.end-walk-btn,
+.sun-map-retry-btn {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    color 120ms ease;
+}
+
+.route-mode-btn:hover:not(.route-mode-btn--active),
+.sun-loop-preset-btn:hover:not(.sun-loop-preset-btn--active),
+.place-search-origin-btn:hover,
+.leave-now-btn:hover:not(:disabled):not(.leave-now-btn--active),
+.end-walk-btn:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.place-search-trigger:hover {
+  border-color: #94a3b8;
+  color: #1e293b;
+}
+
+.route-card:hover:not(.route-card--selected) {
+  border-color: #94a3b8;
+}
+
+.start-walk-btn:hover {
+  background: #1e293b;
+}
+
+.replan-walk-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+@media (min-width: 640px) {
+  .sun-map-top-stack,
+  .sun-map-bottom-stack {
+    left: 16px;
+    right: 16px;
+    max-width: 560px;
+    margin-inline: auto;
+    gap: 8px;
+  }
+
+  .sun-map-top-stack {
+    top: max(16px, env(safe-area-inset-top));
+  }
+
+  .sun-map-bottom-stack {
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  .sun-map-hud,
+  .time-scrubber-bar {
+    padding: 10px 14px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .route-card {
+    padding: 10px 12px;
+  }
+
+  .field-debug-panel {
+    max-width: 420px;
+    align-self: flex-end;
+  }
+
+  .sun-map-footer {
+    padding: 6px 12px;
+    border-radius: 10px;
+  }
+
+  .place-search-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .place-search-sheet {
+    max-height: min(640px, 80vh);
+  }
 }

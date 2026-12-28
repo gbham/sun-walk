@@ -4,10 +4,18 @@ import {
   type GeoPoint,
   type StreetSegmentGeometry,
 } from '../city-pack/format';
+import type { SegmentSpatialIndex } from './spatial-index';
 
 export const MIN_SUNLIT_ELEVATION_DEG = 3;
 
 export type SunnySide = 'left' | 'right' | 'both' | 'none';
+
+const SUNNY_SIDE_BY_MASK: readonly SunnySide[] = [
+  'none',
+  'left',
+  'right',
+  'both',
+];
 
 export interface StreetSegmentSunState {
   segmentId: number;
@@ -65,10 +73,62 @@ export function evaluateSegmentAtSolar(
   };
 }
 
+/**
+ * Evaluates all Street Segments in a City Pack for a single solar position
+ * using a 256-entry horizon-byte lookup table to avoid per-segment float math.
+ */
+export function evaluateAllSegmentsAtSolar(
+  pack: CityPack,
+  binIndex: number,
+  solarElevationDeg: number,
+): StreetSegmentSunState[] {
+  const count = pack.segmentCount;
+  const result: StreetSegmentSunState[] = new Array(count);
+
+  if (solarElevationDeg < MIN_SUNLIT_ELEVATION_DEG) {
+    for (let i = 0; i < count; i++) {
+      result[i] = { segmentId: i, sunlit: false, sunnySide: 'none' };
+    }
+    return result;
+  }
+
+  const byteIsSunlit = new Uint8Array(256);
+  for (let b = 0; b < 256; b++) {
+    if (solarElevationDeg > decodeHorizonByte(b)) {
+      byteIsSunlit[b] = 1;
+    }
+  }
+
+  const stride = pack.azimuthBins;
+  const twoStride = stride * 2;
+  const horizons = pack.horizons;
+  let leftOffset = binIndex;
+  let rightOffset = stride + binIndex;
+
+  for (let i = 0; i < count; i++) {
+    const mask =
+      byteIsSunlit[horizons[leftOffset]] |
+      (byteIsSunlit[horizons[rightOffset]] << 1);
+    result[i] = {
+      segmentId: i,
+      sunlit: mask !== 0,
+      sunnySide: SUNNY_SIDE_BY_MASK[mask],
+    };
+    leftOffset += twoStride;
+    rightOffset += twoStride;
+  }
+
+  return result;
+}
+
 export function findNearestStreetSegment(
   point: GeoPoint,
   segments: readonly StreetSegmentGeometry[],
+  spatialIndex?: SegmentSpatialIndex,
 ): number | null {
+  if (spatialIndex) {
+    return spatialIndex.findNearestSegment(point);
+  }
   if (segments.length === 0) return null;
 
   const cosLat = Math.cos((point.lat * Math.PI) / 180);

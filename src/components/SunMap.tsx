@@ -10,6 +10,10 @@ import {
 } from '../city-pack/manifest';
 import { findNearestStreetSegment } from '../planner/segment-sun';
 import {
+  createSegmentSpatialIndex,
+  type SegmentSpatialIndex,
+} from '../planner/spatial-index';
+import {
   isWithinLisbonBounds,
   LISBON_CENTER,
   type LocationFallbackReason,
@@ -18,10 +22,11 @@ import { ensurePmtilesProtocolRegistered } from '../map/pmtiles-protocol';
 import {
   ACTIVE_ROUTE_SOURCE_ID,
   ACTIVE_STREET_SEGMENT_LAYER_ID,
+  applyStreetSegmentSunStates,
   buildActiveRouteGeoJson,
   buildLiveGpsGeoJson,
   buildRouteEndpointsGeoJson,
-  buildStreetSegmentsGeoJson,
+  buildStaticStreetSegmentsGeoJson,
   buildSunnySideCuesGeoJson,
   createMutedBasemapStyle,
   LIVE_GPS_SOURCE_ID,
@@ -106,6 +111,14 @@ interface MapStatus {
   timestampMs: number | null;
 }
 
+const INITIAL_MAP_STATUS: MapStatus = {
+  ready: false,
+  error: null,
+  sunlitCount: 0,
+  shadeCount: 0,
+  timestampMs: null,
+};
+
 function getSafeLocalStorage(): Storage | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
@@ -131,6 +144,8 @@ export function SunMap() {
   const workerRef = useRef<PlannerWorkerClient | null>(null);
   const packReadyRef = useRef(false);
   const packInfoRef = useRef<CityPackInfo | null>(null);
+  const segmentIndexRef = useRef<SegmentSpatialIndex | null>(null);
+  const previousSunlitRef = useRef<Uint8Array | null>(null);
   const snapshotRef = useRef<SunMapSnapshot | null>(null);
   const userSelectedSegmentRef = useRef(false);
   const userMovedMapRef = useRef(false);
@@ -139,13 +154,8 @@ export function SunMap() {
   const replanTimerRef = useRef<number | null>(null);
   const unmountedRef = useRef(false);
 
-  const [status, setStatus] = useState<MapStatus>({
-    ready: false,
-    error: null,
-    sunlitCount: 0,
-    shadeCount: 0,
-    timestampMs: null,
-  });
+  const [status, setStatus] = useState<MapStatus>(INITIAL_MAP_STATUS);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [daylightTimeline, setDaylightTimeline] =
     useState<DaylightTimeline | null>(null);
   const [nowTimestampMs, setNowTimestampMs] = useState<number>(() =>
@@ -238,24 +248,18 @@ export function SunMap() {
   const paintSnapshotOnMap = useCallback(
     (
       instance: maplibregl.Map,
-      packInfo: CityPackInfo,
       snapshot: SunMapSnapshot,
       waitForIdle: boolean,
     ) => {
-      const source = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
-        | GeoJSONSource
-        | undefined;
-      if (!source) return;
+      if (!instance.getSource(STREET_SEGMENTS_SOURCE_ID)) return;
 
       snapshotRef.current = snapshot;
-      source.setData(
-        buildStreetSegmentsGeoJson(packInfo.segments, snapshot.segments),
+      const { nextSunlit, sunlitCount } = applyStreetSegmentSunStates(
+        instance,
+        snapshot.segments,
+        previousSunlitRef.current,
       );
-
-      let sunlitCount = 0;
-      for (const seg of snapshot.segments) {
-        if (seg.sunlit) sunlitCount++;
-      }
+      previousSunlitRef.current = nextSunlit;
 
       const applyStatus = () => {
         if (unmountedRef.current) return;
@@ -269,7 +273,16 @@ export function SunMap() {
       };
 
       if (waitForIdle) {
-        instance.once('idle', applyStatus);
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(fallbackTimer);
+          applyStatus();
+        };
+        const fallbackTimer = window.setTimeout(finish, 500);
+        instance.once('idle', finish);
+        instance.triggerRepaint();
       } else {
         applyStatus();
       }
@@ -281,8 +294,7 @@ export function SunMap() {
     async (timestampMs: number, waitForIdle = false) => {
       const worker = workerRef.current;
       const instance = mapRef.current;
-      const packInfo = packInfoRef.current;
-      if (!worker || !instance || !packInfo || !packReadyRef.current) return;
+      if (!worker || !instance || !packReadyRef.current) return;
 
       if (paintInFlightRef.current) {
         pendingPaintTimestampRef.current = timestampMs;
@@ -293,7 +305,7 @@ export function SunMap() {
       try {
         const snapshot = await worker.evaluateSunMap(timestampMs);
         if (unmountedRef.current) return;
-        paintSnapshotOnMap(instance, packInfo, snapshot, waitForIdle);
+        paintSnapshotOnMap(instance, snapshot, waitForIdle);
       } catch (err) {
         if (unmountedRef.current) return;
         setStatus((prev) => ({
@@ -639,6 +651,7 @@ export function SunMap() {
     const container = containerRef.current;
     if (!container) return;
 
+    void bootstrapAttempt;
     let cancelled = false;
     unmountedRef.current = false;
     paintInFlightRef.current = false;
@@ -701,7 +714,11 @@ export function SunMap() {
           const nextSegmentId =
             typeof hitSegmentId === 'number'
               ? hitSegmentId
-              : findNearestStreetSegment(tappedPoint, packInfo.segments);
+              : findNearestStreetSegment(
+                  tappedPoint,
+                  packInfo.segments,
+                  segmentIndexRef.current ?? undefined,
+                );
 
           if (nextSegmentId !== null) {
             userSelectedSegmentRef.current = true;
@@ -790,7 +807,11 @@ export function SunMap() {
             }
             if (!userSelectedSegmentRef.current) {
               setActiveSegmentId(
-                findNearestStreetSegment(coords, packInfo.segments),
+                findNearestStreetSegment(
+                  coords,
+                  packInfo.segments,
+                  segmentIndexRef.current ?? undefined,
+                ),
               );
             }
           } else {
@@ -863,12 +884,29 @@ export function SunMap() {
         packReadyRef.current = true;
 
         packInfoRef.current = packInfo;
+        const segmentIndex = createSegmentSpatialIndex(packInfo.segments);
+        segmentIndexRef.current = segmentIndex;
+        previousSunlitRef.current = null;
+        const streetSource = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
+          | GeoJSONSource
+          | undefined;
+        const streetGeometryUpload = streetSource
+          ? streetSource.setData(
+              buildStaticStreetSegmentsGeoJson(packInfo.segments),
+              true,
+            )
+          : Promise.resolve();
+
         instance.jumpTo({
           center: [packInfo.center.lon, packInfo.center.lat],
           zoom: DEFAULT_MAP_ZOOM,
         });
         setActiveSegmentId(
-          findNearestStreetSegment(packInfo.center, packInfo.segments),
+          findNearestStreetSegment(
+            packInfo.center,
+            packInfo.segments,
+            segmentIndex,
+          ),
         );
 
         watchUserLocation(instance, packInfo);
@@ -901,6 +939,7 @@ export function SunMap() {
         }
 
         await Promise.all([
+          streetGeometryUpload,
           skyCoverPromise,
           warmServiceWorkerCache([
             assets.packUrl,
@@ -938,6 +977,8 @@ export function SunMap() {
       paintInFlightRef.current = false;
       pendingPaintTimestampRef.current = null;
       packReadyRef.current = false;
+      segmentIndexRef.current = null;
+      previousSunlitRef.current = null;
       mapRef.current = null;
       if (refreshTimer !== null) {
         window.clearInterval(refreshTimer);
@@ -953,7 +994,12 @@ export function SunMap() {
       workerRef.current = null;
       map?.remove();
     };
-  }, [paintAtTimestamp, requestRoutePlan, requestSunLoopPlan]);
+  }, [bootstrapAttempt, paintAtTimestamp, requestRoutePlan, requestSunLoopPlan]);
+
+  const handleRetryLoad = useCallback(() => {
+    setStatus(INITIAL_MAP_STATUS);
+    setBootstrapAttempt((prev) => prev + 1);
+  }, []);
 
   const displayedCandidate = activeWalk ? activeWalk.candidate : activeCandidate;
   const displayedOrigin =
@@ -1185,10 +1231,32 @@ export function SunMap() {
           )}
           {status.error && (
             <div className="sun-map-error" role="alert">
-              {status.error}
+              <span className="sun-map-error-text">{status.error}</span>
+              {!status.ready && (
+                <button
+                  type="button"
+                  className="sun-map-retry-btn"
+                  data-testid="pack-retry-button"
+                  onClick={handleRetryLoad}
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
         </header>
+
+        {!status.ready && !status.error && (
+          <div
+            className="pack-loading-pill"
+            role="status"
+            aria-live="polite"
+            data-testid="pack-loading-pill"
+          >
+            <span className="pack-loading-spinner" aria-hidden="true" />
+            <span>Loading City Pack…</span>
+          </div>
+        )}
 
         {fallbackReason !== null && !noticeDismissed && (
           <LocationFallbackNotice

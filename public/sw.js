@@ -1,8 +1,13 @@
-const CACHE_NAME = 'sun-walk-pwa-v1';
+const CACHE_NAME = 'sun-walk-pwa-v2';
 const CORE_SHELL_URLS = [
   '/',
   '/manifest.webmanifest',
   '/city-pack-manifest.json',
+  '/favicon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/apple-touch-icon.png',
 ];
 
 function isSameOriginUrl(url) {
@@ -32,10 +37,11 @@ async function putIfOk(cache, key, response) {
 
 function extractModuleImports(source, baseUrl) {
   const urls = [];
-  const importRegex = /(?:^|[\s;})])from\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']|^import\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']/gm;
+  const importRegex =
+    /(?:^|[\s;})])from\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']|^import\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']|new\s+URL\(\s*["']((?:\.{1,2}|\/)[^"'\s]+\.js)["']\s*,\s*import\.meta\.url\s*\)/gm;
   let match;
   while ((match = importRegex.exec(source)) !== null) {
-    const specifier = match[1] || match[2];
+    const specifier = match[1] || match[2] || match[3];
     if (!specifier) continue;
     try {
       const resolved = new URL(specifier, baseUrl);

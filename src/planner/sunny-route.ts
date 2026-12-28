@@ -15,15 +15,22 @@ import {
   computeDirectedSegmentMetrics,
   computeTerrainPenaltySeconds,
   isSegmentAllowed,
+  MAX_WALKING_SPEED_MPS,
   WALKING_SPEED_KMH,
   WALKING_SPEED_MPS,
   type DirectedSegmentMetrics,
   type WalkPreferences,
 } from './terrain-pace';
+import { MinHeap } from './min-heap';
+import {
+  createCityPackSpatialIndex,
+  type SpatialIndex,
+} from './spatial-index';
 
 export { WALKING_SPEED_KMH, WALKING_SPEED_MPS, type WalkPreferences };
 export const CROSSING_FORGIVENESS_SECONDS = 30;
 const ENDPOINT_LEG_PENALTY_FACTOR = 1.5;
+const METERS_PER_DEG_LAT = 111_320;
 
 export type SunnyRouteProfile = 'balanced' | 'sunnier' | 'max-sun';
 
@@ -90,6 +97,10 @@ export interface RoutingGraph {
   pack: CityPack;
   segments: readonly StreetSegmentGeometry[];
   adjacency: AdjacentSegment[][];
+  spatialIndex: SpatialIndex;
+  nodeX: Float64Array;
+  nodeY: Float64Array;
+  invMaxEffectiveSpeedMps: number;
 }
 
 export function buildRoutingGraph(
@@ -101,24 +112,81 @@ export function buildRoutingGraph(
     () => [],
   );
 
+  const centerLat = pack.center.lat;
+  const centerLon = pack.center.lon;
+  const metersPerLon =
+    METERS_PER_DEG_LAT * Math.cos((centerLat * Math.PI) / 180);
+  const nodeX = new Float64Array(pack.nodeCount);
+  const nodeY = new Float64Array(pack.nodeCount);
+  for (let i = 0; i < pack.nodeCount; i++) {
+    nodeX[i] = (pack.nodeLonE6[i] / 1_000_000 - centerLon) * metersPerLon;
+    nodeY[i] = (pack.nodeLatE6[i] / 1_000_000 - centerLat) * METERS_PER_DEG_LAT;
+  }
+
+  let maxEffectiveSpeedMps = MAX_WALKING_SPEED_MPS;
+
   for (let i = 0; i < segments.length; i++) {
     const geom = segments[i];
     const startNode = pack.segmentStartNode[i];
     const endNode = pack.segmentEndNode[i];
+    const forward = computeDirectedSegmentMetrics(geom, 'forward');
+    const reverse = computeDirectedSegmentMetrics(geom, 'reverse');
 
     adjacency[startNode].push({
       segmentId: i,
       toNode: endNode,
-      ...computeDirectedSegmentMetrics(geom, 'forward'),
+      ...forward,
     });
     adjacency[endNode].push({
       segmentId: i,
       toNode: startNode,
-      ...computeDirectedSegmentMetrics(geom, 'reverse'),
+      ...reverse,
     });
+
+    const straightDist = Math.hypot(
+      nodeX[endNode] - nodeX[startNode],
+      nodeY[endNode] - nodeY[startNode],
+    );
+    const minDuration = Math.min(
+      forward.durationSeconds,
+      reverse.durationSeconds,
+    );
+    if (minDuration > 0) {
+      const ratio = straightDist / minDuration;
+      if (ratio > maxEffectiveSpeedMps) {
+        maxEffectiveSpeedMps = ratio;
+      }
+    } else if (straightDist > 0) {
+      maxEffectiveSpeedMps = Number.POSITIVE_INFINITY;
+    }
   }
 
-  return { pack, segments, adjacency };
+  const invMaxEffectiveSpeedMps =
+    Number.isFinite(maxEffectiveSpeedMps) && maxEffectiveSpeedMps > 0
+      ? 1 / maxEffectiveSpeedMps
+      : 0;
+  const spatialIndex = createCityPackSpatialIndex(pack, segments);
+
+  return {
+    pack,
+    segments,
+    adjacency,
+    spatialIndex,
+    nodeX,
+    nodeY,
+    invMaxEffectiveSpeedMps,
+  };
+}
+
+export function heuristicSecondsToNode(
+  graph: RoutingGraph,
+  fromNode: number,
+  toNode: number,
+): number {
+  if (graph.invMaxEffectiveSpeedMps === 0 || fromNode === toNode) return 0;
+  const dx = graph.nodeX[fromNode] - graph.nodeX[toNode];
+  const dy = graph.nodeY[fromNode] - graph.nodeY[toNode];
+  return Math.hypot(dx, dy) * graph.invMaxEffectiveSpeedMps;
 }
 
 function approxDistanceSq(a: GeoPoint, b: GeoPoint): number {
@@ -128,7 +196,14 @@ function approxDistanceSq(a: GeoPoint, b: GeoPoint): number {
   return dLat * dLat + dLon * dLon;
 }
 
-export function findNearestNode(pack: CityPack, point: GeoPoint): number {
+export function findNearestNode(
+  pack: CityPack,
+  point: GeoPoint,
+  spatialIndex?: SpatialIndex,
+): number {
+  if (spatialIndex) {
+    return spatialIndex.findNearestNode(point);
+  }
   let bestNode = 0;
   let bestDistSq = Number.POSITIVE_INFINITY;
   for (let i = 0; i < pack.nodeCount; i++) {
@@ -208,6 +283,7 @@ interface SearchState {
   hasReachedSun: boolean;
   parent: SearchState | null;
   viaSegmentId: number;
+  pruned: boolean;
 }
 
 export function shadeStretchPenalty(
@@ -221,22 +297,6 @@ export function shadeStretchPenalty(
   return shadeWeight * minutes * minutes * 60;
 }
 
-export function popMinCostState<T extends { cost: number }>(
-  queue: T[],
-): T | undefined {
-  if (queue.length === 0) return undefined;
-  let minIdx = 0;
-  for (let i = 1; i < queue.length; i++) {
-    if (queue[i].cost < queue[minIdx].cost) {
-      minIdx = i;
-    }
-  }
-  const item = queue[minIdx];
-  queue[minIdx] = queue[queue.length - 1];
-  queue.pop();
-  return item;
-}
-
 function searchRoute(
   graph: RoutingGraph,
   originNode: number,
@@ -248,11 +308,8 @@ function searchRoute(
   penalizedSegments?: ReadonlySet<number>,
 ): SearchState | null {
   const { pack, adjacency } = graph;
-  const labelsPerNode: SearchState[][] = Array.from(
-    { length: pack.nodeCount },
-    () => [],
-  );
-  const queue: SearchState[] = [];
+  const labelsPerNode = new Map<number, SearchState[]>();
+  const heap = new MinHeap<SearchState>();
 
   const originInShade = isNodeInShade(
     graph,
@@ -270,14 +327,16 @@ function searchRoute(
     hasReachedSun: !originInShade,
     parent: null,
     viaSegmentId: -1,
+    pruned: false,
   };
-  labelsPerNode[originNode].push(startState);
-  queue.push(startState);
+  labelsPerNode.set(originNode, [startState]);
+  heap.push(startState, heuristicSecondsToNode(graph, originNode, destinationNode));
 
   const MAX_LABELS_PER_NODE = 24;
 
-  while (queue.length > 0) {
-    const current = popMinCostState(queue)!;
+  while (heap.size > 0) {
+    const current = heap.pop()!;
+    if (current.pruned) continue;
     if (current.node === destinationNode) {
       return current;
     }
@@ -338,7 +397,12 @@ function searchRoute(
         (segment.durationSeconds + terrainPenalty + shadeDelta) *
           overlapMultiplier;
 
-      const existingLabels = labelsPerNode[segment.toNode];
+      let existingLabels = labelsPerNode.get(segment.toNode);
+      if (!existingLabels) {
+        existingLabels = [];
+        labelsPerNode.set(segment.toNode, existingLabels);
+      }
+
       let dominated = false;
       for (const label of existingLabels) {
         if (
@@ -362,6 +426,7 @@ function searchRoute(
           nextShade <= label.continuousShadeSeconds + 1e-6 &&
           nextElapsed <= label.elapsedSeconds + 1e-6
         ) {
+          label.pruned = true;
           existingLabels.splice(i, 1);
         }
       }
@@ -376,6 +441,7 @@ function searchRoute(
         if (nextCost >= existingLabels[worstIdx].cost) {
           continue;
         }
+        existingLabels[worstIdx].pruned = true;
         existingLabels.splice(worstIdx, 1);
       }
 
@@ -387,9 +453,13 @@ function searchRoute(
         hasReachedSun: nextHasReachedSun,
         parent: current,
         viaSegmentId: segment.segmentId,
+        pruned: false,
       };
       existingLabels.push(nextState);
-      queue.push(nextState);
+      heap.push(
+        nextState,
+        nextCost + heuristicSecondsToNode(graph, segment.toNode, destinationNode),
+      );
     }
   }
 
@@ -631,8 +701,12 @@ export function planSunnyRoutesOnGraph(
   request: SunnyRouteRequest,
 ): SunnyRoutePlan {
   const { pack } = graph;
-  const originNode = findNearestNode(pack, request.origin);
-  const destinationNode = findNearestNode(pack, request.destination);
+  const originNode = findNearestNode(pack, request.origin, graph.spatialIndex);
+  const destinationNode = findNearestNode(
+    pack,
+    request.destination,
+    graph.spatialIndex,
+  );
   const solarCache = createMinuteSolarCache(pack);
   const { sunsetTimestampMs } = findDaylightWindow(
     request.departureTimestampMs,
