@@ -131,6 +131,16 @@ describe('Walk Planner daylight timeline seam', () => {
     expect(postSunset.sunsetTimestampMs).toBe(midday.sunsetTimestampMs);
     expect(postSunset.samples.length).toBe(midday.samples.length);
 
+    // Lisbon summer DST (UTC+1): 23:30 UTC on June 20 is 00:30 local on June 21 (pre-dawn)
+    const summerLocalPastMidnightMs = Date.parse('2025-06-20T23:30:00Z');
+    const summerPreDawn = planner.getDaylightTimeline(
+      summerLocalPastMidnightMs,
+    );
+    expect(summerPreDawn.phase).toBe('pre-dawn');
+    expect(summerPreDawn.sunriseTimestampMs!).toBeGreaterThan(
+      summerLocalPastMidnightMs,
+    );
+
     // Worker protocol supports get-daylight-timeline
     const handleMessage = createPlannerWorkerHandler();
     const loaded = handleMessage({ id: 1, type: 'load-pack', packBuffer });

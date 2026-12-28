@@ -51,9 +51,7 @@ export interface SunnyRouteStep {
   isEndpointLeg: boolean;
 }
 
-export interface WalkCandidate {
-  id: string;
-  label: string;
+export interface WalkMetricsBase {
   durationSeconds: number;
   distanceMeters: number;
   sunlitPercent: number;
@@ -63,6 +61,11 @@ export interface WalkCandidate {
   sunsetTimestampMs: number | null;
   postSunsetSeconds: number;
   steps: SunnyRouteStep[];
+}
+
+export interface WalkCandidate extends WalkMetricsBase {
+  id: string;
+  label: string;
 }
 
 export interface SunnyRouteCandidate extends WalkCandidate {
@@ -399,17 +402,8 @@ export interface SegmentTraversal {
   segmentId: number;
 }
 
-export interface EvaluatedWalkMetrics {
-  durationSeconds: number;
-  distanceMeters: number;
+export interface EvaluatedWalkMetrics extends WalkMetricsBase {
   terrainPenaltySeconds: number;
-  sunlitPercent: number;
-  longestShadeStretchSeconds: number;
-  sunnySideCueCount: number;
-  crossesSunset: boolean;
-  sunsetTimestampMs: number | null;
-  postSunsetSeconds: number;
-  steps: SunnyRouteStep[];
 }
 
 export function evaluateWalkTraversals(

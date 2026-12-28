@@ -1,17 +1,7 @@
+import { formatClockTime } from '../planner/clock-format';
 import type { DaylightTimeline } from '../planner/walk-planner';
 
 const MINUTE_MS = 60_000;
-
-const LISBON_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-  timeZone: 'Europe/Lisbon',
-});
-
-export function formatClockTime(timestampMs: number): string {
-  return LISBON_TIME_FORMATTER.format(new Date(timestampMs));
-}
 
 export type DepartureMode = 'leave-now' | 'later-today' | 'preview';
 
@@ -75,8 +65,25 @@ export function TimeScrubberBar({
   const visibleSamples = timeline.samples.filter(
     (s) => s.timestampMs >= minMs && s.timestampMs <= maxMs,
   );
-  const barSamples =
-    visibleSamples.length >= 2 ? visibleSamples : timeline.samples;
+  // In the final minutes before sunset, include the bracketing sample at/before minMs
+  // so the bar reflects remaining daylight rather than falling back to morning/midday.
+  let barSamples = visibleSamples;
+  if (barSamples.length < 2 && timeline.samples.length > 0) {
+    let beforeIdx = -1;
+    for (let i = 0; i < timeline.samples.length; i++) {
+      if (timeline.samples[i].timestampMs <= minMs) {
+        beforeIdx = i;
+      } else {
+        break;
+      }
+    }
+    const startSample =
+      beforeIdx >= 0 ? timeline.samples[beforeIdx] : timeline.samples[0];
+    barSamples =
+      visibleSamples.length > 0 && visibleSamples[0].timestampMs === startSample.timestampMs
+        ? visibleSamples
+        : [startSample, ...visibleSamples];
+  }
 
   const modeCaption = isPostSunset
     ? 'Preview'

@@ -4,6 +4,7 @@ import {
   evaluateSegmentAtSolar,
   MIN_SUNLIT_ELEVATION_DEG,
 } from './segment-sun';
+import { DEFAULT_CITY_TIME_ZONE } from './clock-format';
 import { computeSolarPosition } from './solar';
 
 const MINUTE_MS = 60_000;
@@ -37,12 +38,28 @@ export interface DaylightTimeline extends DaylightWindow {
   samples: DaylightSample[];
 }
 
-function localSolarDayStartMs(timestampMs: number, lonDeg: number): number {
-  // Approximate standard timezone offset from longitude (0h for Lisbon at -9.14 deg).
-  const offsetMs = Math.trunc(lonDeg / 15) * 3_600_000;
-  const shifted = timestampMs + offsetMs;
-  const shiftedDayStart = Math.floor(shifted / DAY_MS) * DAY_MS;
-  return shiftedDayStart - offsetMs;
+const LOCAL_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: DEFAULT_CITY_TIME_ZONE,
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+function localCalendarDayStartMs(timestampMs: number): number {
+  const parts = LOCAL_PARTS_FORMATTER.formatToParts(new Date(timestampMs));
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of parts) {
+    if (part.type === 'hour') hour = Number(part.value);
+    else if (part.type === 'minute') minute = Number(part.value);
+    else if (part.type === 'second') second = Number(part.value);
+  }
+  const msWithinDay =
+    ((hour * 60 + minute) * 60 + second) * 1000 +
+    (((timestampMs % 1000) + 1000) % 1000);
+  return timestampMs - msWithinDay;
 }
 
 function findFirstMinuteMeeting(
@@ -68,7 +85,7 @@ export function findDaylightWindow(
   latDeg: number,
   lonDeg: number,
 ): DaylightWindow {
-  const dayStartMs = localSolarDayStartMs(referenceTimestampMs, lonDeg);
+  const dayStartMs = localCalendarDayStartMs(referenceTimestampMs);
   const dayEndMs = dayStartMs + DAY_MS;
 
   let sunriseTimestampMs: number | null = null;

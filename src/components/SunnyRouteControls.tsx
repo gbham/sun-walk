@@ -3,7 +3,7 @@ import {
   type SunLoopDurationMinutes,
   type WalkCandidate,
 } from '../planner/walk-planner';
-import { formatClockTime } from './TimeScrubberBar';
+import { formatClockTime } from '../planner/clock-format';
 
 export type PickMode = 'origin' | 'destination';
 
