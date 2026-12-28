@@ -194,7 +194,6 @@ export function SunMap() {
       source.setData(
         buildStreetSegmentsGeoJson(packInfo.segments, snapshot.segments),
       );
-      instance.triggerRepaint();
 
       let sunlitCount = 0;
       for (const seg of snapshot.segments) {
@@ -755,7 +754,6 @@ export function SunMap() {
     endpointsSource?.setData(
       buildRouteEndpointsGeoJson(effectiveOrigin, destination?.point ?? null),
     );
-    map.triggerRepaint();
   }, [activeCandidate, effectiveOrigin, destination, status.ready]);
 
   useEffect(() => {
