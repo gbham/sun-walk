@@ -111,6 +111,14 @@ interface MapStatus {
   timestampMs: number | null;
 }
 
+const INITIAL_MAP_STATUS: MapStatus = {
+  ready: false,
+  error: null,
+  sunlitCount: 0,
+  shadeCount: 0,
+  timestampMs: null,
+};
+
 function getSafeLocalStorage(): Storage | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
@@ -146,13 +154,8 @@ export function SunMap() {
   const replanTimerRef = useRef<number | null>(null);
   const unmountedRef = useRef(false);
 
-  const [status, setStatus] = useState<MapStatus>({
-    ready: false,
-    error: null,
-    sunlitCount: 0,
-    shadeCount: 0,
-    timestampMs: null,
-  });
+  const [status, setStatus] = useState<MapStatus>(INITIAL_MAP_STATUS);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [daylightTimeline, setDaylightTimeline] =
     useState<DaylightTimeline | null>(null);
   const [nowTimestampMs, setNowTimestampMs] = useState<number>(() =>
@@ -640,6 +643,7 @@ export function SunMap() {
     const container = containerRef.current;
     if (!container) return;
 
+    void bootstrapAttempt;
     let cancelled = false;
     unmountedRef.current = false;
     paintInFlightRef.current = false;
@@ -982,7 +986,12 @@ export function SunMap() {
       workerRef.current = null;
       map?.remove();
     };
-  }, [paintAtTimestamp, requestRoutePlan, requestSunLoopPlan]);
+  }, [bootstrapAttempt, paintAtTimestamp, requestRoutePlan, requestSunLoopPlan]);
+
+  const handleRetryLoad = useCallback(() => {
+    setStatus(INITIAL_MAP_STATUS);
+    setBootstrapAttempt((prev) => prev + 1);
+  }, []);
 
   const displayedCandidate = activeWalk ? activeWalk.candidate : activeCandidate;
   const displayedOrigin =
@@ -1214,10 +1223,32 @@ export function SunMap() {
           )}
           {status.error && (
             <div className="sun-map-error" role="alert">
-              {status.error}
+              <span className="sun-map-error-text">{status.error}</span>
+              {!status.ready && (
+                <button
+                  type="button"
+                  className="sun-map-retry-btn"
+                  data-testid="pack-retry-button"
+                  onClick={handleRetryLoad}
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
         </header>
+
+        {!status.ready && !status.error && (
+          <div
+            className="pack-loading-pill"
+            role="status"
+            aria-live="polite"
+            data-testid="pack-loading-pill"
+          >
+            <span className="pack-loading-spinner" aria-hidden="true" />
+            <span>Loading City Pack…</span>
+          </div>
+        )}
 
         {fallbackReason !== null && !noticeDismissed && (
           <LocationFallbackNotice
