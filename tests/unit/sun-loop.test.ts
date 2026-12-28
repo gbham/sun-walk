@@ -305,4 +305,89 @@ describe('Walk Planner Sun Loop seam', () => {
       }
     }
   });
+
+  it('excludes mapped stairs and avoids steep climbs (>10%) in Sun Loops when Avoid stairs & steep climbs is enabled', () => {
+    const centerLat = 38.7117;
+    const centerLon = -9.1369;
+    const blockMeters = 100;
+    const size = 7;
+    const dLat = blockMeters / 111_320;
+    const dLon =
+      blockMeters / (111_320 * Math.cos((centerLat * Math.PI) / 180));
+    const half = (size - 1) / 2;
+
+    const nodes: GeoPoint[] = [];
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        nodes.push({
+          lat: centerLat + (r - half) * dLat,
+          lon: centerLon + (c - half) * dLon,
+        });
+      }
+    }
+
+    const nodeIdx = (r: number, c: number) => r * size + c;
+    const segments: StreetSegmentInput[] = [];
+    const steepSegmentIds = new Set<number>();
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (r + 1 < size) {
+          // Make the middle-north column (c=3, r=3) mapped stairs
+          const isStairs = c === 3 && r === 3;
+          // Make the column just east (c=4, r=3) a steep >10% climb (14m over 100m)
+          const isSteep = c === 4 && r === 3;
+          if (isSteep) steepSegmentIds.add(segments.length);
+          segments.push({
+            startNode: nodeIdx(r, c),
+            endNode: nodeIdx(r + 1, c),
+            lengthMeters: blockMeters,
+            hasDualSidewalks: true,
+            isStairs,
+            elevationGainMeters: isStairs ? 6 : isSteep ? 14 : 0,
+            elevationLossMeters: 0,
+            leftHorizonDeg: uniformHorizons(72, 10),
+            rightHorizonDeg: uniformHorizons(72, 12),
+          });
+        }
+        if (c + 1 < size) {
+          segments.push({
+            startNode: nodeIdx(r, c),
+            endNode: nodeIdx(r, c + 1),
+            lengthMeters: blockMeters,
+            hasDualSidewalks: true,
+            leftHorizonDeg: uniformHorizons(72, 10),
+            rightHorizonDeg: uniformHorizons(72, 12),
+          });
+        }
+      }
+    }
+
+    const planner = createWalkPlanner(
+      encodeCityPack({
+        azimuthBins: 72,
+        sampleHeightCm: 160,
+        center: { lat: centerLat, lon: centerLon },
+        nodes,
+        segments,
+      }),
+    );
+
+    const plan = planner.planSunLoops({
+      origin: { lat: centerLat, lon: centerLon },
+      targetDurationMinutes: 15,
+      departureTimestampMs: LISBON_MIDDAY_MS,
+      avoidStairsAndSteepClimbs: true,
+    });
+
+    expect(plan.candidates.length).toBeGreaterThanOrEqual(2);
+    for (const candidate of plan.candidates) {
+      expect(candidate.durationSeconds).toBeGreaterThanOrEqual(810);
+      expect(candidate.durationSeconds).toBeLessThanOrEqual(990);
+      expect(candidate.steps.every((s) => !s.isStairs)).toBe(true);
+      expect(
+        candidate.steps.every((s) => !steepSegmentIds.has(s.segmentId)),
+      ).toBe(true);
+    }
+  });
 });

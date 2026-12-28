@@ -1,8 +1,12 @@
 import type {
   CityPackInfo,
+  PlaceSearchRequest,
+  PlaceSearchResult,
   SunLoopPlan,
   SunLoopRequest,
   SunMapSnapshot,
+  SunlitPlaceSuggestion,
+  SunlitSuggestionsRequest,
   SunnyRoutePlan,
   SunnyRouteRequest,
 } from './walk-planner';
@@ -16,6 +20,10 @@ export interface PlannerWorkerClient {
   evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot>;
   planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan>;
   planSunLoops(request: SunLoopRequest): Promise<SunLoopPlan>;
+  searchPlaces(request: PlaceSearchRequest): Promise<PlaceSearchResult[]>;
+  suggestSunlitPlaces(
+    request: SunlitSuggestionsRequest,
+  ): Promise<SunlitPlaceSuggestion[]>;
   terminate(): void;
 }
 
@@ -109,6 +117,36 @@ export function createPlannerWorkerClient(): PlannerWorkerClient {
         throw new Error('Unexpected worker response for plan-sun-loops');
       }
       return response.plan;
+    },
+
+    async searchPlaces(
+      request: PlaceSearchRequest,
+    ): Promise<PlaceSearchResult[]> {
+      const response = await send({
+        id: nextId++,
+        type: 'search-places',
+        request,
+      });
+      if (!response.ok || response.type !== 'place-search-results') {
+        throw new Error('Unexpected worker response for search-places');
+      }
+      return response.results;
+    },
+
+    async suggestSunlitPlaces(
+      request: SunlitSuggestionsRequest,
+    ): Promise<SunlitPlaceSuggestion[]> {
+      const response = await send({
+        id: nextId++,
+        type: 'suggest-sunlit-places',
+        request,
+      });
+      if (!response.ok || response.type !== 'sunlit-suggestions') {
+        throw new Error(
+          'Unexpected worker response for suggest-sunlit-places',
+        );
+      }
+      return response.suggestions;
     },
 
     terminate(): void {

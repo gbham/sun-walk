@@ -26,9 +26,12 @@ interface RouteModeToolbarProps {
   hasCustomOrigin: boolean;
   hasGpsOrigin: boolean;
   hasDestination: boolean;
+  originPlaceName: string | null;
+  destinationPlaceName: string | null;
   avoidStairsAndSteepClimbs: boolean;
   onSelectPickMode: (mode: PickMode) => void;
   onToggleAvoidStairs: () => void;
+  onOpenSearch: (target: PickMode) => void;
 }
 
 export function RouteModeToolbar({
@@ -36,17 +39,26 @@ export function RouteModeToolbar({
   hasCustomOrigin,
   hasGpsOrigin,
   hasDestination,
+  originPlaceName,
+  destinationPlaceName,
   avoidStairsAndSteepClimbs,
   onSelectPickMode,
   onToggleAvoidStairs,
+  onOpenSearch,
 }: RouteModeToolbarProps) {
-  const originLabel = hasCustomOrigin
-    ? 'Origin: Map pin'
-    : hasGpsOrigin
-      ? 'Origin: Live GPS'
-      : 'Origin: Tap map';
+  const originLabel = originPlaceName
+    ? `Origin: ${originPlaceName}`
+    : hasCustomOrigin
+      ? 'Origin: Map pin'
+      : hasGpsOrigin
+        ? 'Origin: Live GPS'
+        : 'Origin: Tap map';
 
-  const destinationLabel = hasDestination ? 'Dest: Map pin' : 'Dest: Tap map';
+  const destinationLabel = destinationPlaceName
+    ? `Dest: ${destinationPlaceName}`
+    : hasDestination
+      ? 'Dest: Map pin'
+      : 'Dest: Tap map';
 
   return (
     <div className="route-controls-wrapper">
@@ -86,6 +98,24 @@ export function RouteModeToolbar({
           unmapped steps or curbs may remain.
         </p>
       )}
+      <div className="place-search-triggers">
+        <button
+          type="button"
+          className="place-search-trigger"
+          data-testid="open-destination-search"
+          onClick={() => onOpenSearch('destination')}
+        >
+          Search destination…
+        </button>
+        <button
+          type="button"
+          className="place-search-origin-btn"
+          data-testid="open-origin-search"
+          onClick={() => onOpenSearch('origin')}
+        >
+          Search origin
+        </button>
+      </div>
     </div>
   );
 }
