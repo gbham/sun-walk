@@ -23,9 +23,20 @@ function directional(fn: (azimuthDeg: number) => number): number[] {
   );
 }
 
-// 4x4 grid centered on Lisbon's Baixa Pombalina (38.7117, -9.1369)
-const LATS = [38.7102, 38.7112, 38.7122, 38.7132];
-const LONS = [-9.1387, -9.1375, -9.1363, -9.1351];
+// 10x10 grid centered on Lisbon's Baixa Pombalina (38.7117, -9.1369),
+// preserving the original 4x4 core at rows 3..6 and cols 3..6 while adding
+// surrounding Baixa/Chiado/Rossio blocks so 15–60 min Sun Loops can fan across
+// distinct compass sectors.
+const LATS = [
+  38.7072, 38.7082, 38.7092,
+  38.7102, 38.7112, 38.7122, 38.7132,
+  38.7142, 38.7152, 38.7162,
+];
+const LONS = [
+  -9.1423, -9.1411, -9.1399,
+  -9.1387, -9.1375, -9.1363, -9.1351,
+  -9.1339, -9.1327, -9.1315,
+];
 
 const nodes: GeoPoint[] = [];
 for (let r = 0; r < LATS.length; r++) {
@@ -44,8 +55,8 @@ for (let c = 0; c < LONS.length; c++) {
     const startNode = nodeIndex(r, c);
     const endNode = nodeIndex(r + 1, c);
 
-    if (c === 1) {
-      // Wide sunlit avenue (e.g. Rua Augusta): open sky on both sidewalks
+    if (c === 4 || (c < 3 && c % 2 === 0) || (c > 6 && c % 2 === 0)) {
+      // Wide sunlit avenue (e.g. Rua Augusta at c=4): open sky on both sidewalks
       segments.push({
         startNode,
         endNode,
@@ -54,7 +65,7 @@ for (let c = 0; c < LONS.length; c++) {
         leftHorizonDeg: uniform(12),
         rightHorizonDeg: uniform(15),
       });
-    } else if (c === 2) {
+    } else if (c === 5 || (c < 3 && c % 2 === 1) || (c > 6 && c % 2 === 1)) {
       // Dual-sidewalk avenue: west sidewalk sunlit in morning/midday, east shaded
       segments.push({
         startNode,
@@ -65,7 +76,7 @@ for (let c = 0; c < LONS.length; c++) {
         rightHorizonDeg: uniform(72),
       });
     } else {
-      // Narrow deep street canyons: shaded at midday and low-to-mid sun
+      // Narrow deep street canyons (core c=3, c=6): shaded at midday and low-to-mid sun
       segments.push({
         startNode,
         endNode,
@@ -84,8 +95,8 @@ for (let r = 0; r < LATS.length; r++) {
     const startNode = nodeIndex(r, c);
     const endNode = nodeIndex(r, c + 1);
 
-    if (r === 0) {
-      // Waterfront / open plaza edge: sunlit from the south
+    if (r === 3 || (r < 3 && r % 2 === 0) || (r > 6 && r % 2 === 0)) {
+      // Waterfront / open plaza edge (core r=3) and sunlit outer avenues
       segments.push({
         startNode,
         endNode,
@@ -94,7 +105,7 @@ for (let r = 0; r < LATS.length; r++) {
         leftHorizonDeg: uniform(8),
         rightHorizonDeg: uniform(10),
       });
-    } else if (r === 2) {
+    } else if (r === 5 || (r < 3 && r % 2 === 1) || (r > 6 && r % 2 === 1)) {
       // Wide east-west street with sunlit north sidewalk, shaded south sidewalk
       segments.push({
         startNode,
@@ -105,12 +116,19 @@ for (let r = 0; r < LATS.length; r++) {
         rightHorizonDeg: uniform(74),
       });
     } else {
-      // Narrow Pombaline cross-alleys in deep building canyon
+      // Narrow Pombaline cross-alleys (core r=4, r=6) in deep building canyon:
+      // - core r=6, c=3->4 drops steeply (>10% slope) from Chiado hillside into Baixa
+      // - core r=4, c=4->5 includes mapped hillside stairs climbing east
+      const isSteepHillside = r === 6 && c === 3;
+      const isHillsideStairs = r === 4 && c === 4;
       segments.push({
         startNode,
         endNode,
         lengthMeters: 104,
         hasDualSidewalks: false,
+        isStairs: isHillsideStairs,
+        elevationGainMeters: isHillsideStairs ? 4 : 0,
+        elevationLossMeters: isSteepHillside ? 12 : 0,
         leftHorizonDeg: uniform(78),
         rightHorizonDeg: uniform(78),
       });
@@ -137,8 +155,14 @@ const packBuffer = encodeCityPack({
     {
       name: 'Miradouro de Santa Luzia',
       category: 'miradouro',
-      lat: 38.7118,
-      lon: -9.1303,
+      lat: 38.7122,
+      lon: -9.1357,
+    },
+    {
+      name: 'Largo de São Domingos',
+      category: 'square',
+      lat: 38.7132,
+      lon: -9.1387,
     },
   ],
 });

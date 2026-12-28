@@ -7,6 +7,7 @@ const useSystemChrome =
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
+  workers: process.env.CI ? 2 : 3,
   forbidOnly: !!process.env.CI,
   retries: 0,
   use: {

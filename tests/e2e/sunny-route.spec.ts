@@ -198,4 +198,64 @@ test.describe('PWA UI seam — Sunny Route planning', () => {
     expect(count).toBeGreaterThanOrEqual(2);
     expect(count).toBeLessThanOrEqual(3);
   });
+
+  test('toggling Avoid stairs & steep climbs updates planned candidates without making step-free promises', async ({
+    context,
+    page,
+  }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation({ latitude: USER_LAT, longitude: USER_LON });
+    await page.clock.install({ time: new Date(LISBON_MIDDAY_ISO) });
+
+    await page.goto('/');
+    await expect(page.getByTestId('sun-map-ready')).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId('origin-mode-button')).toContainText(
+      'Live GPS',
+    );
+
+    const toggle = page.getByRole('switch', {
+      name: /avoid stairs & steep climbs/i,
+    });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    // Pan east so the eastern hillside streets of Baixa are visible, then tap destination
+    const canvas = page.locator('canvas.maplibregl-canvas');
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error('Map canvas bounding box unavailable');
+
+    await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.35, box.y + box.height * 0.48, {
+      steps: 8,
+    });
+    await page.mouse.up();
+
+    await page.mouse.click(box.x + box.width * 0.77, box.y + box.height * 0.71);
+
+    const cards = page.getByTestId('route-candidate-card');
+    await expect(cards.first()).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(async () => (await sampleRouteCanvas(page)).routeCasingPixels)
+      .toBeGreaterThan(100);
+    const candidatesTray = page.getByLabel('Sunny Route candidates');
+    const beforeToggleText = await candidatesTray.innerText();
+
+    // Enable Avoid stairs & steep climbs
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('avoid-stairs-note')).toBeVisible();
+
+    // Planned candidates update and keep an active route rendered on the map canvas
+    await expect(candidatesTray).not.toHaveText(beforeToggleText);
+    await expect
+      .poll(async () => (await sampleRouteCanvas(page)).routeCasingPixels)
+      .toBeGreaterThan(100);
+
+    // Keep copy honest: never claim step-free or wheelchair-accessible routing
+    const pageText = await page.locator('body').innerText();
+    expect(pageText).not.toMatch(/step[- ]free|wheelchair/i);
+  });
 });

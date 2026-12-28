@@ -4,7 +4,7 @@ import type { BasemapAsset } from '../city-pack/manifest';
 import { hasSunnySideCue } from '../planner/segment-sun';
 import type {
   StreetSegmentSunState,
-  SunnyRouteCandidate,
+  WalkCandidate,
 } from '../planner/walk-planner';
 
 export const SUNLIT_COLOR = '#f59e0b';
@@ -122,7 +122,7 @@ export function buildStreetSegmentsGeoJson(
 }
 
 export function buildActiveRouteGeoJson(
-  candidate: SunnyRouteCandidate | null,
+  candidate: WalkCandidate | null,
 ): ActiveRouteFeatureCollection {
   if (!candidate) {
     return { type: 'FeatureCollection', features: [] };
@@ -130,9 +130,9 @@ export function buildActiveRouteGeoJson(
 
   return {
     type: 'FeatureCollection',
-    features: candidate.steps.map((step) => ({
+    features: candidate.steps.map((step, index) => ({
       type: 'Feature',
-      id: step.segmentId,
+      id: index,
       properties: {
         segmentId: step.segmentId,
         sunlit: step.sunlit,
@@ -150,18 +150,19 @@ export function buildActiveRouteGeoJson(
 }
 
 export function buildSunnySideCuesGeoJson(
-  candidate: SunnyRouteCandidate | null,
+  candidate: WalkCandidate | null,
 ): SunnySideCuesFeatureCollection {
   if (!candidate) {
     return { type: 'FeatureCollection', features: [] };
   }
 
   const features: SunnySideCuesFeatureCollection['features'] = [];
-  for (const step of candidate.steps) {
+  for (let i = 0; i < candidate.steps.length; i++) {
+    const step = candidate.steps[i];
     if (hasSunnySideCue(step.hasDualSidewalks, step.sunnySide)) {
       features.push({
         type: 'Feature',
-        id: step.segmentId,
+        id: i,
         properties: {
           segmentId: step.segmentId,
           sunnySide: step.sunnySide,

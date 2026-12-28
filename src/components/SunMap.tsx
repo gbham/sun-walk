@@ -8,7 +8,7 @@ import {
   resolveCityPackAssets,
   type CityPackAttribution,
 } from '../city-pack/manifest';
-import { findNearestStreetSegment } from '../debug/field-debug';
+import { findNearestStreetSegment } from '../planner/segment-sun';
 import {
   isWithinLisbonBounds,
   LISBON_CENTER,
@@ -30,10 +30,14 @@ import {
 } from '../map/sun-map-style';
 import type {
   CityPackInfo,
+  PlaceSearchResult,
   StreetSegmentSunState,
+  SunLoopDurationMinutes,
+  SunLoopPlan,
   SunMapSnapshot,
-  SunnyRouteCandidate,
+  SunlitPlaceSuggestion,
   SunnyRoutePlan,
+  WalkCandidate,
 } from '../planner/walk-planner';
 import {
   createPlannerWorkerClient,
@@ -41,9 +45,11 @@ import {
 } from '../planner/worker-client';
 import { FieldDebugPanel } from './FieldDebugPanel';
 import { LocationFallbackNotice } from './LocationFallbackNotice';
+import { PlaceSearchSheet, type SelectedPlace } from './PlaceSearchSheet';
 import {
   RouteCandidatesTray,
   RouteModeToolbar,
+  SunLoopPresetBar,
   type PickMode,
 } from './SunnyRouteControls';
 
@@ -55,6 +61,11 @@ const DEFAULT_MAP_ZOOM = 16.2;
 const MINUTE_MS = 60_000;
 const GEOLOCATION_TIMEOUT_MS = 5_000;
 const TAP_HIT_RADIUS_PX = 16;
+
+interface RouteEndpointSelection {
+  point: GeoPoint;
+  name?: string;
+}
 
 interface MapStatus {
   ready: boolean;
@@ -101,34 +112,63 @@ export function SunMap() {
   }, [activeSegmentId, status.ready]);
 
   const [gpsOrigin, setGpsOrigin] = useState<GeoPoint | null>(null);
-  const [customOrigin, setCustomOrigin] = useState<GeoPoint | null>(null);
-  const [destination, setDestination] = useState<GeoPoint | null>(null);
+  const [customOrigin, setCustomOrigin] =
+    useState<RouteEndpointSelection | null>(null);
+  const [destination, setDestination] =
+    useState<RouteEndpointSelection | null>(null);
   const [pickMode, setPickMode] = useState<PickMode>('destination');
-  const [routePlan, setRoutePlan] = useState<SunnyRoutePlan | null>(null);
+  const [avoidStairsAndSteepClimbs, setAvoidStairsAndSteepClimbs] =
+    useState(false);
+  const [activeLoopMinutes, setActiveLoopMinutes] =
+    useState<SunLoopDurationMinutes | null>(null);
+  const [walkPlan, setWalkPlan] = useState<
+    | { kind: 'sunny-route'; plan: SunnyRoutePlan }
+    | { kind: 'sun-loop'; plan: SunLoopPlan }
+    | null
+  >(null);
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
+  const [searchTarget, setSearchTarget] = useState<PickMode | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
+  const [sunlitSuggestions, setSunlitSuggestions] = useState<
+    SunlitPlaceSuggestion[]
+  >([]);
 
-  const effectiveOrigin = customOrigin ?? gpsOrigin;
-  const activeCandidate: SunnyRouteCandidate | null =
-    routePlan?.candidates[selectedCandidateIndex] ?? null;
+  const effectiveOrigin = customOrigin?.point ?? gpsOrigin;
+  const activeCandidates: readonly WalkCandidate[] =
+    walkPlan?.plan.candidates ?? [];
+  const activeCandidate: WalkCandidate | null =
+    activeCandidates[selectedCandidateIndex] ?? null;
 
   const routeSelectionRef = useRef({
     pickMode,
     effectiveOrigin,
     destination,
+    activeLoopMinutes,
+    avoidStairsAndSteepClimbs,
   });
-  routeSelectionRef.current = { pickMode, effectiveOrigin, destination };
+  routeSelectionRef.current = {
+    pickMode,
+    effectiveOrigin,
+    destination,
+    activeLoopMinutes,
+    avoidStairsAndSteepClimbs,
+  };
 
-  const requestRoutePlan = useCallback(
-    async (origin: GeoPoint, dest: GeoPoint) => {
+  const runWorkerPlan = useCallback(
+    async (
+      execute: (
+        worker: PlannerWorkerClient,
+      ) => Promise<
+        | { kind: 'sunny-route'; plan: SunnyRoutePlan }
+        | { kind: 'sun-loop'; plan: SunLoopPlan }
+      >,
+    ) => {
       const worker = workerRef.current;
       if (!worker || !packReadyRef.current) return;
       try {
-        const plan = await worker.planSunnyRoutes({
-          origin,
-          destination: dest,
-          departureTimestampMs: Date.now(),
-        });
-        setRoutePlan(plan);
+        const nextPlan = await execute(worker);
+        setWalkPlan(nextPlan);
         setSelectedCandidateIndex(0);
       } catch (err) {
         setStatus((prev) => ({
@@ -139,6 +179,72 @@ export function SunMap() {
     },
     [],
   );
+
+  const requestRoutePlan = useCallback(
+    (origin: GeoPoint, dest: GeoPoint, avoidStairs: boolean) =>
+      runWorkerPlan(async (worker) => ({
+        kind: 'sunny-route',
+        plan: await worker.planSunnyRoutes({
+          origin,
+          destination: dest,
+          departureTimestampMs: Date.now(),
+          avoidStairsAndSteepClimbs: avoidStairs,
+        }),
+      })),
+    [runWorkerPlan],
+  );
+
+  const requestSunLoopPlan = useCallback(
+    (
+      origin: GeoPoint,
+      targetDurationMinutes: SunLoopDurationMinutes,
+      avoidStairs: boolean,
+    ) =>
+      runWorkerPlan(async (worker) => ({
+        kind: 'sun-loop',
+        plan: await worker.planSunLoops({
+          origin,
+          targetDurationMinutes,
+          departureTimestampMs: Date.now(),
+          avoidStairsAndSteepClimbs: avoidStairs,
+        }),
+      })),
+    [runWorkerPlan],
+  );
+
+  const handleSelectLoopPreset = useCallback(
+    (minutes: SunLoopDurationMinutes) => {
+      const origin =
+        effectiveOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+      setActiveLoopMinutes(minutes);
+      setDestination(null);
+      void requestSunLoopPlan(
+        origin,
+        minutes,
+        routeSelectionRef.current.avoidStairsAndSteepClimbs,
+      );
+    },
+    [effectiveOrigin, requestSunLoopPlan],
+  );
+
+  const handleToggleAvoidStairs = useCallback(() => {
+    setAvoidStairsAndSteepClimbs((prev) => {
+      const next = !prev;
+      const {
+        effectiveOrigin: currentOrigin,
+        destination: currentDest,
+        activeLoopMinutes: currentLoopMinutes,
+      } = routeSelectionRef.current;
+      if (currentLoopMinutes !== null) {
+        const origin =
+          currentOrigin ?? packInfoRef.current?.center ?? LISBON_CENTER;
+        void requestSunLoopPlan(origin, currentLoopMinutes, next);
+      } else if (currentOrigin && currentDest) {
+        void requestRoutePlan(currentOrigin, currentDest.point, next);
+      }
+      return next;
+    });
+  }, [requestRoutePlan, requestSunLoopPlan]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -197,17 +303,30 @@ export function SunMap() {
           pickMode: currentMode,
           effectiveOrigin: currentOrigin,
           destination: currentDest,
+          activeLoopMinutes: currentLoopMinutes,
+          avoidStairsAndSteepClimbs: currentAvoidStairs,
         } = routeSelectionRef.current;
 
         if (currentMode === 'origin' || !currentOrigin) {
-          setCustomOrigin(tappedPoint);
+          setCustomOrigin({ point: tappedPoint });
           setPickMode('destination');
-          if (currentDest) {
-            void requestRoutePlan(tappedPoint, currentDest);
+          if (currentLoopMinutes !== null) {
+            void requestSunLoopPlan(
+              tappedPoint,
+              currentLoopMinutes,
+              currentAvoidStairs,
+            );
+          } else if (currentDest) {
+            void requestRoutePlan(
+              tappedPoint,
+              currentDest.point,
+              currentAvoidStairs,
+            );
           }
         } else {
-          setDestination(tappedPoint);
-          void requestRoutePlan(currentOrigin, tappedPoint);
+          setActiveLoopMinutes(null);
+          setDestination({ point: tappedPoint });
+          void requestRoutePlan(currentOrigin, tappedPoint, currentAvoidStairs);
         }
       });
     }
@@ -389,7 +508,7 @@ export function SunMap() {
       workerRef.current = null;
       map?.remove();
     };
-  }, [requestRoutePlan]);
+  }, [requestRoutePlan, requestSunLoopPlan]);
 
   // Keep active route line, Sunny Side cues, and endpoint pins synchronized on the map
   useEffect(() => {
@@ -409,9 +528,97 @@ export function SunMap() {
     routeSource?.setData(buildActiveRouteGeoJson(activeCandidate));
     cuesSource?.setData(buildSunnySideCuesGeoJson(activeCandidate));
     endpointsSource?.setData(
-      buildRouteEndpointsGeoJson(effectiveOrigin, destination),
+      buildRouteEndpointsGeoJson(effectiveOrigin, destination?.point ?? null),
     );
   }, [activeCandidate, effectiveOrigin, destination, status.ready]);
+
+  useEffect(() => {
+    if (!searchTarget || !packReadyRef.current) return;
+    const worker = workerRef.current;
+    const packInfo = packInfoRef.current;
+    if (!worker || !packInfo) return;
+
+    let cancelled = false;
+    const near = effectiveOrigin ?? packInfo.center;
+    const trimmed = searchQuery.trim();
+
+    if (trimmed.length > 0) {
+      void worker
+        .searchPlaces({ query: trimmed, near })
+        .then((results) => {
+          if (!cancelled) setSearchResults(results);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        });
+    } else {
+      setSearchResults([]);
+      if (searchTarget === 'destination') {
+        void worker
+          .suggestSunlitPlaces({ near, timestampMs: Date.now() })
+          .then((suggestions) => {
+            if (!cancelled) setSunlitSuggestions(suggestions);
+          })
+          .catch(() => {
+            if (!cancelled) setSunlitSuggestions([]);
+          });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchTarget, searchQuery, effectiveOrigin, status.ready]);
+
+  const handleOpenSearch = useCallback((target: PickMode) => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchTarget(target);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    setSearchTarget(null);
+    setSearchQuery('');
+  }, []);
+
+  const handleSelectPlace = useCallback(
+    (place: SelectedPlace) => {
+      const point: GeoPoint = { lat: place.lat, lon: place.lon };
+      const { avoidStairsAndSteepClimbs: currentAvoidStairs } =
+        routeSelectionRef.current;
+      if (searchTarget === 'origin') {
+        setCustomOrigin({ point, name: place.name });
+        setPickMode('destination');
+        if (activeLoopMinutes !== null) {
+          void requestSunLoopPlan(
+            point,
+            activeLoopMinutes,
+            currentAvoidStairs,
+          );
+        } else if (destination) {
+          void requestRoutePlan(point, destination.point, currentAvoidStairs);
+        }
+      } else if (searchTarget === 'destination') {
+        setActiveLoopMinutes(null);
+        setDestination({ point, name: place.name });
+        if (effectiveOrigin) {
+          void requestRoutePlan(effectiveOrigin, point, currentAvoidStairs);
+        } else {
+          setPickMode('origin');
+        }
+      }
+      setSearchTarget(null);
+      setSearchQuery('');
+    },
+    [
+      searchTarget,
+      activeLoopMinutes,
+      destination,
+      effectiveOrigin,
+      requestRoutePlan,
+      requestSunLoopPlan,
+    ],
+  );
 
   const activeSegmentState: StreetSegmentSunState | undefined =
     activeSegmentId !== null
@@ -426,47 +633,59 @@ export function SunMap() {
         aria-label="Live Sunlit and Shade street map"
       />
 
-      <header className="sun-map-hud">
-        <div className="sun-map-hud-row">
-          <div className="sun-map-title">Sun Walk</div>
-          <div className="sun-map-legend" aria-live="polite">
-            <span className="legend-item">
-              <span className="legend-swatch legend-swatch--sunlit" />
-              Sunlit {status.ready ? `(${status.sunlitCount})` : ''}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch legend-swatch--shade" />
-              Shade {status.ready ? `(${status.shadeCount})` : ''}
-            </span>
+      <div className="sun-map-top-stack">
+        <header className="sun-map-hud">
+          <div className="sun-map-hud-row">
+            <div className="sun-map-title">Sun Walk</div>
+            <div className="sun-map-legend" aria-live="polite">
+              <span className="legend-item">
+                <span className="legend-swatch legend-swatch--sunlit" />
+                Sunlit {status.ready ? `(${status.sunlitCount})` : ''}
+              </span>
+              <span className="legend-item">
+                <span className="legend-swatch legend-swatch--shade" />
+                Shade {status.ready ? `(${status.shadeCount})` : ''}
+              </span>
+            </div>
           </div>
-        </div>
 
-        <RouteModeToolbar
-          pickMode={pickMode}
-          hasCustomOrigin={customOrigin !== null}
-          hasGpsOrigin={gpsOrigin !== null}
-          hasDestination={destination !== null}
-          onSelectPickMode={setPickMode}
-        />
+          <RouteModeToolbar
+            pickMode={pickMode}
+            hasCustomOrigin={customOrigin !== null}
+            hasGpsOrigin={gpsOrigin !== null}
+            hasDestination={destination !== null}
+            originPlaceName={customOrigin?.name ?? null}
+            destinationPlaceName={destination?.name ?? null}
+            avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
+            onSelectPickMode={setPickMode}
+            onToggleAvoidStairs={handleToggleAvoidStairs}
+            onOpenSearch={handleOpenSearch}
+          />
 
-        {status.ready && (
-          <span className="sr-only" data-testid="sun-map-ready">
-            Map ready
-          </span>
+          <SunLoopPresetBar
+            activeMinutes={activeLoopMinutes}
+            onSelectPreset={handleSelectLoopPreset}
+          />
+
+          {status.ready && (
+            <span className="sr-only" data-testid="sun-map-ready">
+              Map ready
+            </span>
+          )}
+          {status.error && (
+            <div className="sun-map-error" role="alert">
+              {status.error}
+            </div>
+          )}
+        </header>
+
+        {fallbackReason !== null && !noticeDismissed && (
+          <LocationFallbackNotice
+            reason={fallbackReason}
+            onDismiss={() => setNoticeDismissed(true)}
+          />
         )}
-        {status.error && (
-          <div className="sun-map-error" role="alert">
-            {status.error}
-          </div>
-        )}
-      </header>
-
-      {fallbackReason !== null && !noticeDismissed && (
-        <LocationFallbackNotice
-          reason={fallbackReason}
-          onDismiss={() => setNoticeDismissed(true)}
-        />
-      )}
+      </div>
 
       <FieldDebugPanel
         activeSegmentId={activeSegmentId}
@@ -475,10 +694,30 @@ export function SunMap() {
       />
 
       <RouteCandidatesTray
-        candidates={routePlan?.candidates ?? []}
+        candidates={activeCandidates}
+        hasPlannedRoute={walkPlan !== null}
+        avoidStairsAndSteepClimbs={avoidStairsAndSteepClimbs}
         selectedIndex={selectedCandidateIndex}
+        ariaLabel={
+          walkPlan?.kind === 'sun-loop'
+            ? 'Sun Loop candidates'
+            : 'Sunny Route candidates'
+        }
+        emptyKind={walkPlan?.kind === 'sun-loop' ? 'Sun Loop' : 'Sunny Route'}
         onSelectCandidate={setSelectedCandidateIndex}
       />
+
+      {searchTarget !== null && (
+        <PlaceSearchSheet
+          target={searchTarget}
+          query={searchQuery}
+          results={searchResults}
+          suggestions={sunlitSuggestions}
+          onQueryChange={setSearchQuery}
+          onSelectPlace={handleSelectPlace}
+          onClose={handleCloseSearch}
+        />
+      )}
 
       <footer className="sun-map-footer">
         <span>{attribution.lidar}</span>

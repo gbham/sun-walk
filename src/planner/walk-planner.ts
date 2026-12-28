@@ -14,6 +14,15 @@ import {
   type SunnySide,
 } from './segment-sun';
 import {
+  searchPlacesInGazetteer,
+  suggestSunlitPlacesInPack,
+  type PlaceSearchRequest,
+  type PlaceSearchResult,
+  type SuggestionPlaceCategory,
+  type SunlitPlaceSuggestion,
+  type SunlitSuggestionsRequest,
+} from './place-search';
+import {
   buildRoutingGraph,
   planSunnyRoutesOnGraph,
   type SunnyRouteCandidate,
@@ -21,17 +30,41 @@ import {
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type WalkCandidate,
+  type WalkPreferences,
 } from './sunny-route';
+import {
+  planSunLoopsOnGraph,
+  SUN_LOOP_PRESET_MINUTES,
+  type CompassSector,
+  type SunLoopCandidate,
+  type SunLoopDurationMinutes,
+  type SunLoopPlan,
+  type SunLoopRequest,
+} from './sun-loop';
 
 export {
   MIN_SUNLIT_ELEVATION_DEG,
+  SUN_LOOP_PRESET_MINUTES,
+  type CompassSector,
+  type PlaceSearchRequest,
+  type PlaceSearchResult,
+  type SuggestionPlaceCategory,
+  type SunlitPlaceSuggestion,
+  type SunlitSuggestionsRequest,
   type StreetSegmentSunState,
-  type SunnySide,
+  type SunLoopCandidate,
+  type SunLoopDurationMinutes,
+  type SunLoopPlan,
+  type SunLoopRequest,
   type SunnyRouteCandidate,
   type SunnyRoutePlan,
   type SunnyRouteProfile,
   type SunnyRouteRequest,
   type SunnyRouteStep,
+  type SunnySide,
+  type WalkCandidate,
+  type WalkPreferences,
 };
 
 export interface SunMapSnapshot {
@@ -55,6 +88,11 @@ export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
   planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
+  planSunLoops(request: SunLoopRequest): SunLoopPlan;
+  searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[];
+  suggestSunlitPlaces(
+    request: SunlitSuggestionsRequest,
+  ): SunlitPlaceSuggestion[];
 }
 
 export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
@@ -97,6 +135,20 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
 
     planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan {
       return planSunnyRoutesOnGraph(routingGraph, request);
+    },
+
+    planSunLoops(request: SunLoopRequest): SunLoopPlan {
+      return planSunLoopsOnGraph(routingGraph, request);
+    },
+
+    searchPlaces(request: PlaceSearchRequest): PlaceSearchResult[] {
+      return searchPlacesInGazetteer(pack.places, request);
+    },
+
+    suggestSunlitPlaces(
+      request: SunlitSuggestionsRequest,
+    ): SunlitPlaceSuggestion[] {
+      return suggestSunlitPlacesInPack(pack, segmentsGeometry, request);
     },
   };
 }
