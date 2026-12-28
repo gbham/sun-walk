@@ -499,8 +499,8 @@ export function SunMap() {
     let refreshTimer: number | null = null;
     let map: maplibregl.Map | null = null;
 
-    function refreshSkyCover(nowMs: number) {
-      void loadSkyCoverForecast({
+    function refreshSkyCover(nowMs: number): Promise<void> {
+      return loadSkyCoverForecast({
         nowMs,
         isOnline: navigator.onLine !== false,
         storage: getSafeLocalStorage(),
@@ -512,7 +512,7 @@ export function SunMap() {
     }
 
     const handleOnline = () => {
-      refreshSkyCover(Date.now());
+      void refreshSkyCover(Date.now());
     };
     window.addEventListener('online', handleOnline);
 
@@ -706,15 +706,7 @@ export function SunMap() {
         requestUserLocation(instance, packInfo);
 
         const bootNowMs = Date.now();
-        const skyCoverPromise = loadSkyCoverForecast({
-          nowMs: bootNowMs,
-          isOnline: navigator.onLine !== false,
-          storage: getSafeLocalStorage(),
-        }).then((nextState) => {
-          if (!cancelled) {
-            setSkyCoverState(nextState);
-          }
-        });
+        const skyCoverPromise = refreshSkyCover(bootNowMs);
 
         const timeline = await workerClient.getDaylightTimeline(bootNowMs);
         if (cancelled) return;
@@ -755,7 +747,7 @@ export function SunMap() {
         refreshTimer = window.setInterval(() => {
           const tickNowMs = Date.now();
           setNowTimestampMs(tickNowMs);
-          refreshSkyCover(tickNowMs);
+          void refreshSkyCover(tickNowMs);
           if (routeSelectionRef.current.departureMode === 'leave-now') {
             setSelectedTimestampMs(tickNowMs);
             void paintAtTimestamp(tickNowMs, false);

@@ -74,7 +74,8 @@ export function buildOpenMeteoLisbonUrl(): string {
     'hourly',
     'direct_radiation_instant,direct_radiation',
   );
-  url.searchParams.set('forecast_days', '1');
+  // Request 2 UTC days so Europe/Lisbon daylight is always covered even during 00:00-01:00 WEST (UTC+1).
+  url.searchParams.set('forecast_days', '2');
   url.searchParams.set('timezone', 'UTC');
   return url.toString();
 }

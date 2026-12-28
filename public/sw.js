@@ -5,9 +5,7 @@ const CORE_SHELL_URLS = [
   '/city-pack-manifest.json',
 ];
 
-function isCacheableSameOriginGet(request) {
-  if (request.method !== 'GET') return false;
-  const url = new URL(request.url);
+function isSameOriginUrl(url) {
   return url.origin === self.location.origin;
 }
 
@@ -19,6 +17,19 @@ function isImmutableAssetPath(pathname) {
   );
 }
 
+async function matchCached(cache, request) {
+  return (
+    (await cache.match(request, { ignoreVary: true })) ||
+    (await cache.match(request, { ignoreVary: true, ignoreSearch: true }))
+  );
+}
+
+async function putIfOk(cache, key, response) {
+  if (response.ok && response.status === 200) {
+    await cache.put(key, response.clone());
+  }
+}
+
 function extractModuleImports(source, baseUrl) {
   const urls = [];
   const importRegex = /(?:^|[\s;})])from\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']|^import\s+["']((?:\.{1,2}|\/)[^"'\s]+)["']/gm;
@@ -28,7 +39,7 @@ function extractModuleImports(source, baseUrl) {
     if (!specifier) continue;
     try {
       const resolved = new URL(specifier, baseUrl);
-      if (resolved.origin === self.location.origin) {
+      if (isSameOriginUrl(resolved)) {
         urls.push(resolved.toString());
       }
     } catch {
@@ -41,7 +52,7 @@ function extractModuleImports(source, baseUrl) {
 async function cacheUrlIfMissing(cache, rawUrl, visited = new Set()) {
   try {
     const resolved = new URL(rawUrl, self.location.origin);
-    if (resolved.origin !== self.location.origin) return;
+    if (!isSameOriginUrl(resolved)) return;
     const key = resolved.toString();
     if (visited.has(key)) return;
     visited.add(key);
@@ -50,7 +61,7 @@ async function cacheUrlIfMissing(cache, rawUrl, visited = new Set()) {
     if (!response) {
       const fetched = await fetch(key, { cache: 'no-cache' });
       if (!fetched.ok || fetched.status !== 200) return;
-      await cache.put(key, fetched.clone());
+      await putIfOk(cache, key, fetched);
       response = fetched;
     }
 
@@ -76,7 +87,10 @@ async function precacheShellAndCityPack() {
 
   // Precache built script/style links referenced by index.html
   try {
-    const shellResp = await cache.match(new URL('/', self.location.origin).toString());
+    const shellResp = await cache.match(
+      new URL('/', self.location.origin).toString(),
+      { ignoreVary: true },
+    );
     if (shellResp) {
       const html = await shellResp.text();
       const assetUrls = [];
@@ -97,6 +111,7 @@ async function precacheShellAndCityPack() {
   try {
     const manifestResp = await cache.match(
       new URL('/city-pack-manifest.json', self.location.origin).toString(),
+      { ignoreVary: true },
     );
     if (manifestResp) {
       const manifest = await manifestResp.json();
@@ -156,17 +171,59 @@ self.addEventListener('message', (event) => {
   event.waitUntil(work);
 });
 
+async function buildRangeResponse(fullResponse, rangeHeader) {
+  const match = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) {
+    return fullResponse;
+  }
+
+  const buffer = await fullResponse.arrayBuffer();
+  const total = buffer.byteLength;
+  const start = Number(match[1]);
+  const end = match[2] === '' ? total - 1 : Math.min(Number(match[2]), total - 1);
+
+  if (start >= total || start > end) {
+    return new Response(null, {
+      status: 416,
+      headers: { 'Content-Range': `bytes */${total}` },
+    });
+  }
+
+  const slice = buffer.slice(start, end + 1);
+  const headers = new Headers(fullResponse.headers);
+  headers.set('Content-Range', `bytes ${start}-${end}/${total}`);
+  headers.set('Content-Length', String(slice.byteLength));
+  headers.set('Accept-Ranges', 'bytes');
+
+  return new Response(slice, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers,
+  });
+}
+
 async function cacheFirst(request) {
   const cache = await caches.open(CACHE_NAME);
-  const cached =
-    (await cache.match(request, { ignoreVary: true })) ||
-    (await cache.match(request, { ignoreVary: true, ignoreSearch: true }));
+  const rangeHeader = request.headers.get('range');
+  const cached = await matchCached(cache, request.url);
+
   if (cached) {
+    if (request.method === 'HEAD') {
+      return new Response(null, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers: cached.headers,
+      });
+    }
+    if (rangeHeader) {
+      return buildRangeResponse(cached.clone(), rangeHeader);
+    }
     return cached;
   }
+
   const response = await fetch(request);
-  if (response.ok && response.status === 200) {
-    await cache.put(request, response.clone());
+  if (request.method === 'GET' && !rangeHeader) {
+    await putIfOk(cache, request.url, response);
   }
   return response;
 }
@@ -175,14 +232,10 @@ async function networkFirst(request, isNavigation) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
-    if (response.ok && response.status === 200) {
-      await cache.put(request, response.clone());
-    }
+    await putIfOk(cache, request, response);
     return response;
   } catch (err) {
-    const cached =
-      (await cache.match(request, { ignoreVary: true })) ||
-      (await cache.match(request, { ignoreVary: true, ignoreSearch: true }));
+    const cached = await matchCached(cache, request);
     if (cached) {
       return cached;
     }
@@ -201,13 +254,20 @@ async function networkFirst(request, isNavigation) {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (!isCacheableSameOriginGet(request)) {
+  const url = new URL(request.url);
+  if (!isSameOriginUrl(url)) {
     return;
   }
 
-  const url = new URL(request.url);
-  if (isImmutableAssetPath(url.pathname)) {
+  if (
+    isImmutableAssetPath(url.pathname) &&
+    (request.method === 'GET' || request.method === 'HEAD')
+  ) {
     event.respondWith(cacheFirst(request));
+    return;
+  }
+
+  if (request.method !== 'GET') {
     return;
   }
 

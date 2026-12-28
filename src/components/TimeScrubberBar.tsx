@@ -100,10 +100,22 @@ export function TimeScrubberBar({
         evaluateSkyCoverAt(skyCoverForecast, sample.timestampMs),
       )
     : [];
+
+  let nearestSlotSkyCover: SkyCoverCategory | null = null;
+  let nearestSlotDeltaMs = Infinity;
+  for (let i = 0; i < slotSkyCovers.length; i++) {
+    const category = slotSkyCovers[i];
+    if (category === null) continue;
+    const deltaMs = Math.abs(barSamples[i].timestampMs - clampedValue);
+    if (deltaMs < nearestSlotDeltaMs) {
+      nearestSlotDeltaMs = deltaMs;
+      nearestSlotSkyCover = category;
+    }
+  }
+
   const selectedSkyCover: SkyCoverCategory | null = skyCoverForecast
     ? (evaluateSkyCoverAt(skyCoverForecast, clampedValue) ??
-      slotSkyCovers.find((c): c is SkyCoverCategory => c !== null) ??
-      null)
+      nearestSlotSkyCover)
     : null;
   const isSkyCoverUnavailable = skyCoverState?.status === 'unavailable-offline';
 
