@@ -195,7 +195,11 @@ test.describe('PWA UI seam — Active Sun Walk & one-tap re-plan', () => {
       .poll(
         async () => {
           const s = await sampleActiveWalkCanvas(page);
-          return s.liveGpsDotPixels > 15 && s.routeCasingPixels > 100;
+          return (
+            s.liveGpsDotPixels > 15 &&
+            s.routeCasingPixels > 100 &&
+            s.sunnySideCuePixels > 0
+          );
         },
         { intervals: [250] },
       )
@@ -316,7 +320,11 @@ test.describe('PWA UI seam — Active Sun Walk & one-tap re-plan', () => {
       .poll(
         async () => {
           const s = await sampleActiveWalkCanvas(page);
-          return s.liveGpsDotPixels > 15 && s.routeCasingPixels > 100;
+          return (
+            s.liveGpsDotPixels > 15 &&
+            s.routeCasingPixels > 100 &&
+            s.sunnySideCuePixels > 0
+          );
         },
         { intervals: [250] },
       )

@@ -73,6 +73,27 @@ function scoreLoopReturn(
   );
 }
 
+function buildFastestReturnResult(
+  request: ReplanSunLoopRequest,
+  fastestReturn: WalkCandidate | null,
+): ReplannedWalk {
+  return {
+    kind: 'sun-loop',
+    returnMode: 'fastest-sunlit-return',
+    currentPosition: request.currentPosition,
+    targetPoint: request.originalStart,
+    currentTimestampMs: request.currentTimestampMs,
+    remainingSeconds: Math.max(0, request.remainingSeconds),
+    candidate: fastestReturn
+      ? {
+          ...fastestReturn,
+          id: 'replan-fastest-return',
+          label: 'Fastest Sunlit Return',
+        }
+      : null,
+  };
+}
+
 function replanSunLoopOnGraph(
   graph: RoutingGraph,
   request: ReplanSunLoopRequest,
@@ -89,17 +110,7 @@ function replanSunLoopOnGraph(
   const fastestReturn = directPlan.candidates[0] ?? null;
 
   if (request.remainingSeconds <= 0 || !fastestReturn) {
-    return {
-      kind: 'sun-loop',
-      returnMode: 'fastest-sunlit-return',
-      currentPosition: request.currentPosition,
-      targetPoint: request.originalStart,
-      currentTimestampMs: request.currentTimestampMs,
-      remainingSeconds: Math.max(0, request.remainingSeconds),
-      candidate: fastestReturn
-        ? { ...fastestReturn, id: 'replan-fastest-return', label: 'Fastest Sunlit Return' }
-        : null,
-    };
+    return buildFastestReturnResult(request, fastestReturn);
   }
 
   const targetSeconds = request.remainingSeconds;
@@ -111,19 +122,7 @@ function replanSunLoopOnGraph(
   );
 
   if (fastestReturn.durationSeconds > maxDurationSeconds) {
-    return {
-      kind: 'sun-loop',
-      returnMode: 'fastest-sunlit-return',
-      currentPosition: request.currentPosition,
-      targetPoint: request.originalStart,
-      currentTimestampMs: request.currentTimestampMs,
-      remainingSeconds: targetSeconds,
-      candidate: {
-        ...fastestReturn,
-        id: 'replan-fastest-return',
-        label: 'Fastest Sunlit Return',
-      },
-    };
+    return buildFastestReturnResult(request, fastestReturn);
   }
 
   const { pack } = graph;
@@ -139,11 +138,7 @@ function replanSunLoopOnGraph(
     preferences,
   };
 
-  let bestCandidate: WalkCandidate = {
-    ...fastestReturn,
-    id: 'replan-loop-return',
-    label: 'Sun Loop Return',
-  };
+  let bestCandidate: WalkCandidate = fastestReturn;
   let bestScore = scoreLoopReturn(
     bestCandidate,
     targetSeconds,
@@ -161,11 +156,7 @@ function replanSunLoopOnGraph(
     );
     if (score > bestScore) {
       bestScore = score;
-      bestCandidate = {
-        ...candidate,
-        id: 'replan-loop-return',
-        label: 'Sun Loop Return',
-      };
+      bestCandidate = candidate;
     }
   };
 
@@ -285,7 +276,11 @@ function replanSunLoopOnGraph(
     targetPoint: request.originalStart,
     currentTimestampMs: request.currentTimestampMs,
     remainingSeconds: targetSeconds,
-    candidate: bestCandidate,
+    candidate: {
+      ...bestCandidate,
+      id: 'replan-loop-return',
+      label: 'Sun Loop Return',
+    },
   };
 }
 

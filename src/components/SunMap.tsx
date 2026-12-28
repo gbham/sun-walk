@@ -97,6 +97,17 @@ interface MapStatus {
   timestampMs: number | null;
 }
 
+function computeRemainingLoopSeconds(
+  targetDurationMinutes: SunLoopDurationMinutes,
+  startedAtMs: number,
+  currentMs: number,
+): number {
+  return Math.max(
+    0,
+    targetDurationMinutes * 60 - (currentMs - startedAtMs) / 1000,
+  );
+}
+
 export function SunMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -331,16 +342,17 @@ export function SunMap() {
               currentPosition,
               originalStart: activeWalk.originalStart,
               currentTimestampMs,
-              remainingSeconds: Math.max(
-                0,
-                activeWalk.targetDurationMinutes * 60 -
-                  (currentTimestampMs - activeWalk.startedAtMs) / 1000,
+              remainingSeconds: computeRemainingLoopSeconds(
+                activeWalk.targetDurationMinutes,
+                activeWalk.startedAtMs,
+                currentTimestampMs,
               ),
               avoidStairsAndSteepClimbs,
             });
 
       if (result.candidate) {
         const nextCandidate = result.candidate;
+        setStatus((prev) => (prev.error ? { ...prev, error: null } : prev));
         setActiveWalk((prev) => {
           if (!prev) return null;
           if (prev.kind === 'sunny-route') {
@@ -355,6 +367,14 @@ export function SunMap() {
             candidate: nextCandidate,
           };
         });
+      } else {
+        setStatus((prev) => ({
+          ...prev,
+          error:
+            activeWalk.kind === 'sun-loop'
+              ? 'Could not re-plan a Sun Loop return from your current location.'
+              : 'Could not re-plan a Sunny Route from your current location.',
+        }));
       }
     } catch (err) {
       setStatus((prev) => ({
@@ -808,10 +828,10 @@ export function SunMap() {
 
   const remainingLoopSeconds =
     activeWalk?.kind === 'sun-loop'
-      ? Math.max(
-          0,
-          activeWalk.targetDurationMinutes * 60 -
-            (nowMs - activeWalk.startedAtMs) / 1000,
+      ? computeRemainingLoopSeconds(
+          activeWalk.targetDurationMinutes,
+          activeWalk.startedAtMs,
+          nowMs,
         )
       : null;
 

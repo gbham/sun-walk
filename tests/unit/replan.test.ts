@@ -100,7 +100,7 @@ describe('Walk Planner mid-walk re-plan seam', () => {
         {
           startNode: 1,
           endNode: 2,
-          lengthMeters: 125,
+          lengthMeters: 250,
           hasDualSidewalks: true,
           leftHorizonDeg: uniformHorizons(72, 18),
           rightHorizonDeg: uniformHorizons(72, 60),
@@ -143,11 +143,11 @@ describe('Walk Planner mid-walk re-plan seam', () => {
     expect(earlyReplan.kind).toBe('sunny-route');
     expect(earlyReplan.returnMode).toBe('sunny-route');
     expect(earlyReplan.candidate).not.toBeNull();
-    expect(earlyReplan.candidate!.steps[0].fromNode).toBe(1);
-    expect(
-      earlyReplan.candidate!.steps[earlyReplan.candidate!.steps.length - 1]
-        .toNode,
-    ).toBe(2);
+    // At 08:00 UTC, direct segment 1->2 is a 200s Shade Stretch, so re-plan takes sunlit detour 1->3->2
+    expect(earlyReplan.candidate!.steps.map((s) => s.segmentId)).toEqual([
+      2, 3,
+    ]);
+    expect(earlyReplan.candidate!.sunlitPercent).toBe(100);
 
     const laterReplan = planner.replanWalk({
       kind: 'sunny-route',
@@ -156,10 +156,11 @@ describe('Walk Planner mid-walk re-plan seam', () => {
       currentTimestampMs: laterMs,
     });
     expect(laterReplan.candidate).not.toBeNull();
+    // At 08:30 UTC, segment 1->2's left sidewalk is Sunlit, so re-plan takes direct segment 1
     expect(laterReplan.candidate!.steps.map((s) => s.segmentId)).toEqual([1]);
     expect(laterReplan.candidate!.steps[0].sunlit).toBe(true);
     expect(laterReplan.candidate!.steps[0].sunnySide).toBe('left');
-    expect(laterReplan.candidate!.durationSeconds).toBeCloseTo(100, 1);
+    expect(laterReplan.candidate!.durationSeconds).toBeCloseTo(200, 1);
   });
 
   it('re-plans a Sun Loop back to the original start targeting the remaining loop clock before expiry', () => {
