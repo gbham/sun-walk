@@ -117,3 +117,133 @@ def build_city_pack_file(input_path: Path, output_path: Path) -> bytes:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(payload)
     return payload
+
+
+def build_city_pack_from_real_data(
+    *,
+    osm_pbf_path: Path,
+    dgt_laz_dir: Path | None = None,
+    dgt_mdt_dir: Path | None = None,
+    dgt_mds_dir: Path | None = None,
+    clip_to_lisbon: bool = True,
+    cell_size_m: float = 2.0,
+    azimuth_bins: int = DEFAULT_AZIMUTH_BINS,
+    sample_height_cm: int = DEFAULT_SAMPLE_HEIGHT_CM,
+    max_ray_dist_m: float | None = 500.0,
+) -> bytes:
+    """Compile real OSM .osm.pbf + DGT LiDAR (LAZ or GeoTIFF MDT/MDS) into an SWPK v2 City Pack."""
+    has_laz = dgt_laz_dir is not None
+    has_geotiff = dgt_mdt_dir is not None or dgt_mds_dir is not None
+    if has_laz and has_geotiff:
+        raise ValueError("Specify either dgt_laz_dir or (dgt_mdt_dir + dgt_mds_dir), not both")
+    if not has_laz and not (dgt_mdt_dir is not None and dgt_mds_dir is not None):
+        raise ValueError("Must specify either dgt_laz_dir or both dgt_mdt_dir and dgt_mds_dir")
+
+    from city_pack_builder.dgt_ingest import load_dgt_geotiff_surface, load_dgt_laz_surface
+    from city_pack_builder.horizon_fast import (
+        compute_segments_elevation_batch,
+        compute_segments_horizons_batch,
+    )
+    from city_pack_builder.osm_ingest import ingest_osm_pbf
+
+    osm = ingest_osm_pbf(
+        osm_pbf_path,
+        clip_to_lisbon=clip_to_lisbon,
+        extract_buildings=not has_laz,
+    )
+
+    if has_laz:
+        assert dgt_laz_dir is not None
+        surface = load_dgt_laz_surface(dgt_laz_dir, cell_size_m=cell_size_m)
+    else:
+        assert dgt_mdt_dir is not None and dgt_mds_dir is not None
+        surface = load_dgt_geotiff_surface(
+            dgt_mdt_dir,
+            dgt_mds_dir,
+            cell_size_m=cell_size_m,
+            building_footprints=osm.building_footprints,
+        )
+
+    if osm.nodes:
+        node_xs, node_ys = surface.lat_lons_to_xy(
+            [n.lat for n in osm.nodes],
+            [n.lon for n in osm.nodes],
+        )
+        node_xy = [
+            (float(node_xs[i]), float(node_ys[i])) for i in range(len(osm.nodes))
+        ]
+    else:
+        node_xy = []
+
+    start_xys = [node_xy[seg.start_node] for seg in osm.segments]
+    end_xys = [node_xy[seg.end_node] for seg in osm.segments]
+    has_dual = [seg.has_dual_sidewalks for seg in osm.segments]
+    offsets = [seg.sidewalk_offset_m for seg in osm.segments]
+
+    left_horizons, right_horizons = compute_segments_horizons_batch(
+        surface,
+        start_xys,
+        end_xys,
+        has_dual,
+        offsets,
+        azimuth_bins=azimuth_bins,
+        sample_height_m=sample_height_cm / 100.0,
+        max_ray_dist_m=max_ray_dist_m,
+    )
+    elevations = compute_segments_elevation_batch(surface, start_xys, end_xys)
+
+    segments = [
+        StreetSegmentRecord(
+            start_node=seg.start_node,
+            end_node=seg.end_node,
+            length_meters=seg.length_meters,
+            has_dual_sidewalks=seg.has_dual_sidewalks,
+            is_stairs=seg.is_stairs,
+            elevation_gain_meters=gain,
+            elevation_loss_meters=loss,
+            left_horizon_deg=left_h,
+            right_horizon_deg=right_h,
+        )
+        for seg, left_h, right_h, (gain, loss) in zip(
+            osm.segments, left_horizons, right_horizons, elevations
+        )
+    ]
+
+    return encode_city_pack(
+        azimuth_bins=azimuth_bins,
+        sample_height_cm=sample_height_cm,
+        center=osm.center,
+        nodes=osm.nodes,
+        segments=segments,
+        places=osm.places,
+    )
+
+
+def build_city_pack_file_from_real_data(
+    *,
+    output_path: Path,
+    osm_pbf_path: Path,
+    dgt_laz_dir: Path | None = None,
+    dgt_mdt_dir: Path | None = None,
+    dgt_mds_dir: Path | None = None,
+    clip_to_lisbon: bool = True,
+    cell_size_m: float = 2.0,
+    azimuth_bins: int = DEFAULT_AZIMUTH_BINS,
+    sample_height_cm: int = DEFAULT_SAMPLE_HEIGHT_CM,
+    max_ray_dist_m: float | None = 500.0,
+) -> bytes:
+    """Compile real OSM + DGT LiDAR sources and write the SWPK v2 City Pack file."""
+    payload = build_city_pack_from_real_data(
+        osm_pbf_path=osm_pbf_path,
+        dgt_laz_dir=dgt_laz_dir,
+        dgt_mdt_dir=dgt_mdt_dir,
+        dgt_mds_dir=dgt_mds_dir,
+        clip_to_lisbon=clip_to_lisbon,
+        cell_size_m=cell_size_m,
+        azimuth_bins=azimuth_bins,
+        sample_height_cm=sample_height_cm,
+        max_ray_dist_m=max_ray_dist_m,
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(payload)
+    return payload
