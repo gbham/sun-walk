@@ -1,5 +1,6 @@
 import type {
   CityPackInfo,
+  DaylightTimeline,
   PlaceSearchRequest,
   PlaceSearchResult,
   ReplannedWalk,
@@ -19,6 +20,7 @@ import type {
 
 export interface PlannerWorkerClient {
   loadCityPack(packBuffer: ArrayBuffer): Promise<CityPackInfo>;
+  getDaylightTimeline(referenceTimestampMs: number): Promise<DaylightTimeline>;
   evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot>;
   planSunnyRoutes(request: SunnyRouteRequest): Promise<SunnyRoutePlan>;
   planSunLoops(request: SunLoopRequest): Promise<SunLoopPlan>;
@@ -29,6 +31,11 @@ export interface PlannerWorkerClient {
   ): Promise<SunlitPlaceSuggestion[]>;
   terminate(): void;
 }
+
+export const PLANNER_WORKER_URL = new URL(
+  './planner.worker.ts',
+  import.meta.url,
+).toString();
 
 export function createPlannerWorkerClient(): PlannerWorkerClient {
   const worker = new Worker(new URL('./planner.worker.ts', import.meta.url), {
@@ -84,6 +91,22 @@ export function createPlannerWorkerClient(): PlannerWorkerClient {
         throw new Error('Unexpected worker response for load-pack');
       }
       return response.packInfo;
+    },
+
+    async getDaylightTimeline(
+      referenceTimestampMs: number,
+    ): Promise<DaylightTimeline> {
+      const response = await send({
+        id: nextId++,
+        type: 'get-daylight-timeline',
+        referenceTimestampMs,
+      });
+      if (!response.ok || response.type !== 'daylight-timeline') {
+        throw new Error(
+          'Unexpected worker response for get-daylight-timeline',
+        );
+      }
+      return response.timeline;
     },
 
     async evaluateSunMap(timestampMs: number): Promise<SunMapSnapshot> {

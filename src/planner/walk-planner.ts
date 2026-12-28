@@ -7,6 +7,13 @@ import {
 } from '../city-pack/format';
 import { computeSolarPosition } from './solar';
 import {
+  computeDaylightTimeline,
+  type DaylightPhase,
+  type DaylightSample,
+  type DaylightTimeline,
+  type DaylightWindow,
+} from './daylight';
+import {
   azimuthToBin,
   evaluateSegmentAtSolar,
   MIN_SUNLIT_ELEVATION_DEG,
@@ -55,6 +62,10 @@ export {
   MIN_SUNLIT_ELEVATION_DEG,
   SUN_LOOP_PRESET_MINUTES,
   type CompassSector,
+  type DaylightPhase,
+  type DaylightSample,
+  type DaylightTimeline,
+  type DaylightWindow,
   type PlaceSearchRequest,
   type PlaceSearchResult,
   type SuggestionPlaceCategory,
@@ -99,6 +110,7 @@ export interface CityPackInfo {
 
 export interface WalkPlanner {
   getPackInfo(): CityPackInfo;
+  getDaylightTimeline(referenceTimestampMs: number): DaylightTimeline;
   evaluateSunMap(timestampMs: number): SunMapSnapshot;
   planSunnyRoutes(request: SunnyRouteRequest): SunnyRoutePlan;
   planSunLoops(request: SunLoopRequest): SunLoopPlan;
@@ -125,6 +137,10 @@ export function createWalkPlanner(packBuffer: ArrayBuffer): WalkPlanner {
         segments: segmentsGeometry,
         places: pack.places,
       };
+    },
+
+    getDaylightTimeline(referenceTimestampMs: number): DaylightTimeline {
+      return computeDaylightTimeline(pack, referenceTimestampMs);
     },
 
     evaluateSunMap(timestampMs: number): SunMapSnapshot {

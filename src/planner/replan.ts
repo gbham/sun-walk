@@ -1,4 +1,5 @@
 import type { GeoPoint } from '../city-pack/format';
+import { findDaylightWindow } from './daylight';
 import {
   createMinuteSolarCache,
   evaluateWalkTraversals,
@@ -126,6 +127,11 @@ function replanSunLoopOnGraph(
   }
 
   const { pack } = graph;
+  const { sunsetTimestampMs } = findDaylightWindow(
+    request.currentTimestampMs,
+    pack.center.lat,
+    pack.center.lon,
+  );
   const currentNode = findNearestNode(pack, request.currentPosition);
   const startNode = findNearestNode(pack, request.originalStart);
   const solarCache = createMinuteSolarCache(pack);
@@ -136,6 +142,7 @@ function replanSunLoopOnGraph(
     solarCache,
     exitSegmentIds: new Set<number>(),
     preferences,
+    sunsetTimestampMs,
   };
 
   let bestCandidate: WalkCandidate = fastestReturn;
@@ -182,6 +189,8 @@ function replanSunLoopOnGraph(
       request.currentTimestampMs,
       solarCache,
       preferences,
+      0,
+      sunsetTimestampMs,
     );
     considerCandidate({
       id: 'replan-loop-return',
@@ -191,6 +200,9 @@ function replanSunLoopOnGraph(
       sunlitPercent: evaluated.sunlitPercent,
       longestShadeStretchSeconds: evaluated.longestShadeStretchSeconds,
       sunnySideCueCount: evaluated.sunnySideCueCount,
+      crossesSunset: evaluated.crossesSunset,
+      sunsetTimestampMs: evaluated.sunsetTimestampMs,
+      postSunsetSeconds: evaluated.postSunsetSeconds,
       steps: evaluated.steps,
     });
   };

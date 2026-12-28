@@ -1,6 +1,7 @@
 import {
   createWalkPlanner,
   type CityPackInfo,
+  type DaylightTimeline,
   type PlaceSearchRequest,
   type PlaceSearchResult,
   type ReplannedWalk,
@@ -17,6 +18,7 @@ import {
 
 export type PlannerWorkerRequest =
   | { id: number; type: 'load-pack'; packBuffer: ArrayBuffer }
+  | { id: number; type: 'get-daylight-timeline'; referenceTimestampMs: number }
   | { id: number; type: 'evaluate-sun-map'; timestampMs: number }
   | { id: number; type: 'plan-sunny-routes'; request: SunnyRouteRequest }
   | { id: number; type: 'plan-sun-loops'; request: SunLoopRequest }
@@ -30,6 +32,12 @@ export type PlannerWorkerRequest =
 
 export type PlannerWorkerResponse =
   | { id: number; ok: true; type: 'pack-loaded'; packInfo: CityPackInfo }
+  | {
+      id: number;
+      ok: true;
+      type: 'daylight-timeline';
+      timeline: DaylightTimeline;
+    }
   | { id: number; ok: true; type: 'sun-map'; snapshot: SunMapSnapshot }
   | { id: number; ok: true; type: 'sunny-routes'; plan: SunnyRoutePlan }
   | { id: number; ok: true; type: 'sun-loops'; plan: SunLoopPlan }
@@ -74,6 +82,13 @@ export function createPlannerWorkerHandler(): (
       }
 
       switch (request.type) {
+        case 'get-daylight-timeline':
+          return {
+            id: request.id,
+            ok: true,
+            type: 'daylight-timeline',
+            timeline: planner.getDaylightTimeline(request.referenceTimestampMs),
+          };
         case 'evaluate-sun-map':
           return {
             id: request.id,

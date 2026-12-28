@@ -3,6 +3,7 @@ import {
   type SunLoopDurationMinutes,
   type WalkCandidate,
 } from '../planner/walk-planner';
+import { formatClockTime } from '../planner/clock-format';
 
 export type PickMode = 'origin' | 'destination';
 
@@ -122,12 +123,18 @@ export function RouteModeToolbar({
 
 interface SunLoopPresetBarProps {
   activeMinutes: SunLoopDurationMinutes | null;
+  showUntilSunsetChip?: boolean;
+  capAtSunset?: boolean;
   onSelectPreset: (minutes: SunLoopDurationMinutes) => void;
+  onToggleUntilSunset?: () => void;
 }
 
 export function SunLoopPresetBar({
   activeMinutes,
+  showUntilSunsetChip = false,
+  capAtSunset = false,
   onSelectPreset,
+  onToggleUntilSunset,
 }: SunLoopPresetBarProps) {
   return (
     <div
@@ -151,6 +158,17 @@ export function SunLoopPresetBar({
           </button>
         );
       })}
+      {showUntilSunsetChip && onToggleUntilSunset && (
+        <button
+          type="button"
+          className={`sun-loop-preset-btn sun-loop-until-sunset-btn ${capAtSunset ? 'sun-loop-preset-btn--active' : ''}`}
+          data-testid="until-sunset-chip"
+          aria-pressed={capAtSunset}
+          onClick={onToggleUntilSunset}
+        >
+          Until sunset
+        </button>
+      )}
     </div>
   );
 }
@@ -220,6 +238,18 @@ export function RouteCandidatesTray({
                   {formatShadeStretch(candidate.longestShadeStretchSeconds)}
                 </span>
               </div>
+              {candidate.crossesSunset && (
+                <div
+                  className="route-card-sunset-warning"
+                  data-testid="sunset-crossing-warning"
+                >
+                  Sun sets mid-walk
+                  {candidate.sunsetTimestampMs !== null
+                    ? ` (${formatClockTime(candidate.sunsetTimestampMs)})`
+                    : ''}
+                  {' · post-sunset scored as Shade'}
+                </div>
+              )}
             </button>
           );
         })}

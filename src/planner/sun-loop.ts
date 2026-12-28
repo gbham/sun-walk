@@ -1,4 +1,5 @@
 import type { GeoPoint } from '../city-pack/format';
+import { findDaylightWindow } from './daylight';
 import { evaluateSegmentAtSolar } from './segment-sun';
 import {
   createMinuteSolarCache,
@@ -61,6 +62,7 @@ export interface SunLoopRequest extends WalkPreferences {
   origin: GeoPoint;
   targetDurationMinutes: SunLoopDurationMinutes;
   departureTimestampMs: number;
+  capAtSunset?: boolean;
 }
 
 export interface SunLoopCandidate extends WalkCandidate {
@@ -75,6 +77,9 @@ export interface SunLoopPlan {
   minDurationSeconds: number;
   maxDurationSeconds: number;
   departureTimestampMs: number;
+  cappedAtSunset: boolean;
+  sunsetTimestampMs: number | null;
+  remainingDaylightSeconds: number | null;
   candidates: SunLoopCandidate[];
 }
 
@@ -109,6 +114,7 @@ export interface LoopPlanContext {
   solarCache: MinuteSolarCache;
   exitSegmentIds: ReadonlySet<number>;
   preferences: WalkPreferences;
+  sunsetTimestampMs: number | null;
 }
 
 export function buildPlanarSegments(graph: RoutingGraph): PlanarSegment[] {
@@ -721,6 +727,7 @@ function materializeLoopCandidate(
     ctx.solarCache,
     ctx.preferences,
     endpointLegCount,
+    ctx.sunsetTimestampMs,
   );
   const { terrainPenaltySeconds, ...publicMetrics } = metrics;
   const { steps } = publicMetrics;
@@ -847,13 +854,61 @@ export function planSunLoopsOnGraph(
     lon: pack.nodeLonE6[originNode] / 1_000_000,
   };
 
-  const targetSeconds = request.targetDurationMinutes * 60;
-  const minDurationSeconds = Math.round(
-    targetSeconds * (1 - SUN_LOOP_DURATION_SLACK),
+  const { sunsetTimestampMs } = findDaylightWindow(
+    request.departureTimestampMs,
+    pack.center.lat,
+    pack.center.lon,
   );
-  const maxDurationSeconds = Math.round(
-    targetSeconds * (1 + SUN_LOOP_DURATION_SLACK),
+  const remainingDaylightSeconds =
+    sunsetTimestampMs !== null
+      ? Math.max(
+          0,
+          Math.floor((sunsetTimestampMs - request.departureTimestampMs) / 1000),
+        )
+      : null;
+
+  const rawTargetSeconds = request.targetDurationMinutes * 60;
+  const rawMinDurationSeconds = Math.round(
+    rawTargetSeconds * (1 - SUN_LOOP_DURATION_SLACK),
   );
+  const rawMaxDurationSeconds = Math.round(
+    rawTargetSeconds * (1 + SUN_LOOP_DURATION_SLACK),
+  );
+
+  let targetSeconds = rawTargetSeconds;
+  let minDurationSeconds = rawMinDurationSeconds;
+  let maxDurationSeconds = rawMaxDurationSeconds;
+  let cappedAtSunset = false;
+
+  if (request.capAtSunset && remainingDaylightSeconds !== null) {
+    if (remainingDaylightSeconds <= 0) {
+      return {
+        origin: request.origin,
+        originNode,
+        targetDurationMinutes: request.targetDurationMinutes,
+        minDurationSeconds: 0,
+        maxDurationSeconds: 0,
+        departureTimestampMs: request.departureTimestampMs,
+        cappedAtSunset: true,
+        sunsetTimestampMs,
+        remainingDaylightSeconds: 0,
+        candidates: [],
+      };
+    }
+
+    if (rawMaxDurationSeconds > remainingDaylightSeconds) {
+      cappedAtSunset = true;
+      maxDurationSeconds = remainingDaylightSeconds;
+      targetSeconds = Math.min(rawTargetSeconds, remainingDaylightSeconds);
+      minDurationSeconds = Math.min(
+        maxDurationSeconds,
+        Math.max(
+          60,
+          Math.round(targetSeconds * (1 - SUN_LOOP_DURATION_SLACK * 2)),
+        ),
+      );
+    }
+  }
 
   const solarCache = createMinuteSolarCache(pack);
   const planarSegments = buildPlanarSegments(graph);
@@ -897,6 +952,7 @@ export function planSunLoopsOnGraph(
     solarCache,
     exitSegmentIds,
     preferences,
+    sunsetTimestampMs,
   };
 
   const bodyTargetSec = Math.max(60, targetSeconds - totalExitDurationSeconds);
@@ -1106,6 +1162,9 @@ export function planSunLoopsOnGraph(
     minDurationSeconds,
     maxDurationSeconds,
     departureTimestampMs: request.departureTimestampMs,
+    cappedAtSunset,
+    sunsetTimestampMs,
+    remainingDaylightSeconds,
     candidates: selectDirectionalChampions(championsBySector),
   };
 }

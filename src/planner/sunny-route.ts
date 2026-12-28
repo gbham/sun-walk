@@ -4,6 +4,7 @@ import type {
   StreetSegmentGeometry,
 } from '../city-pack/format';
 import { computeSolarPosition } from './solar';
+import { findDaylightWindow } from './daylight';
 import {
   azimuthToBin,
   evaluateSegmentAtSolar,
@@ -50,15 +51,21 @@ export interface SunnyRouteStep {
   isEndpointLeg: boolean;
 }
 
-export interface WalkCandidate {
-  id: string;
-  label: string;
+export interface WalkMetricsBase {
   durationSeconds: number;
   distanceMeters: number;
   sunlitPercent: number;
   longestShadeStretchSeconds: number;
   sunnySideCueCount: number;
+  crossesSunset: boolean;
+  sunsetTimestampMs: number | null;
+  postSunsetSeconds: number;
   steps: SunnyRouteStep[];
+}
+
+export interface WalkCandidate extends WalkMetricsBase {
+  id: string;
+  label: string;
 }
 
 export interface SunnyRouteCandidate extends WalkCandidate {
@@ -395,14 +402,8 @@ export interface SegmentTraversal {
   segmentId: number;
 }
 
-export interface EvaluatedWalkMetrics {
-  durationSeconds: number;
-  distanceMeters: number;
+export interface EvaluatedWalkMetrics extends WalkMetricsBase {
   terrainPenaltySeconds: number;
-  sunlitPercent: number;
-  longestShadeStretchSeconds: number;
-  sunnySideCueCount: number;
-  steps: SunnyRouteStep[];
 }
 
 export function evaluateWalkTraversals(
@@ -412,13 +413,23 @@ export function evaluateWalkTraversals(
   solarCache: MinuteSolarCache,
   preferences: WalkPreferences = {},
   forcedEndpointLegCount = 0,
+  knownSunsetTimestampMs?: number | null,
 ): EvaluatedWalkMetrics {
   const { pack, segments } = graph;
+  const sunsetTimestampMs =
+    knownSunsetTimestampMs !== undefined
+      ? knownSunsetTimestampMs
+      : findDaylightWindow(
+          departureTimestampMs,
+          pack.center.lat,
+          pack.center.lon,
+        ).sunsetTimestampMs;
   const steps: SunnyRouteStep[] = [];
   let elapsedSeconds = 0;
   let distanceMeters = 0;
   let terrainPenaltySeconds = 0;
   let sunlitSeconds = 0;
+  let postSunsetSeconds = 0;
   let currentShadeSeconds = 0;
   let longestShadeStretchSeconds = 0;
   let sunnySideCueCount = 0;
@@ -438,6 +449,7 @@ export function evaluateWalkTraversals(
       );
     const durationSeconds = metrics.durationSeconds;
     const arrivalTimestampMs = departureTimestampMs + elapsedSeconds * 1000;
+    const stepEndTimestampMs = arrivalTimestampMs + durationSeconds * 1000;
     const solar = solarCache.getSolar(arrivalTimestampMs);
     const sunState = evaluateSegmentAtSolar(
       pack,
@@ -455,9 +467,26 @@ export function evaluateWalkTraversals(
       lon: pack.nodeLonE6[raw.toNode] / 1_000_000,
     };
 
-    if (sunState.sunlit) {
+    const stepPostSunsetSeconds =
+      sunsetTimestampMs !== null && stepEndTimestampMs > sunsetTimestampMs
+        ? Math.min(
+            durationSeconds,
+            (stepEndTimestampMs -
+              Math.max(arrivalTimestampMs, sunsetTimestampMs)) /
+              1000,
+          )
+        : 0;
+    postSunsetSeconds += stepPostSunsetSeconds;
+
+    if (sunState.sunlit && stepPostSunsetSeconds === 0) {
       sunlitSeconds += durationSeconds;
       currentShadeSeconds = 0;
+    } else if (sunState.sunlit && stepPostSunsetSeconds > 0) {
+      sunlitSeconds += durationSeconds - stepPostSunsetSeconds;
+      currentShadeSeconds = stepPostSunsetSeconds;
+      if (currentShadeSeconds > longestShadeStretchSeconds) {
+        longestShadeStretchSeconds = currentShadeSeconds;
+      }
     } else {
       currentShadeSeconds += durationSeconds;
       if (currentShadeSeconds > longestShadeStretchSeconds) {
@@ -512,6 +541,11 @@ export function evaluateWalkTraversals(
     elapsedSeconds > 0
       ? Math.round((sunlitSeconds / elapsedSeconds) * 100)
       : 100;
+  const walkEndTimestampMs = departureTimestampMs + elapsedSeconds * 1000;
+  const crossesSunset =
+    sunsetTimestampMs !== null &&
+    departureTimestampMs < sunsetTimestampMs &&
+    walkEndTimestampMs > sunsetTimestampMs;
 
   return {
     durationSeconds: elapsedSeconds,
@@ -520,6 +554,9 @@ export function evaluateWalkTraversals(
     sunlitPercent,
     longestShadeStretchSeconds,
     sunnySideCueCount,
+    crossesSunset,
+    sunsetTimestampMs,
+    postSunsetSeconds,
     steps,
   };
 }
@@ -532,6 +569,7 @@ function materializeCandidate(
   departureTimestampMs: number,
   solarCache: MinuteSolarCache,
   preferences: WalkPreferences,
+  sunsetTimestampMs: number | null,
 ): RawCandidate {
   const reversed: SegmentTraversal[] = [];
   let cursor: SearchState | null = goalState;
@@ -551,6 +589,8 @@ function materializeCandidate(
     departureTimestampMs,
     solarCache,
     preferences,
+    0,
+    sunsetTimestampMs,
   );
 }
 
@@ -594,6 +634,11 @@ export function planSunnyRoutesOnGraph(
   const originNode = findNearestNode(pack, request.origin);
   const destinationNode = findNearestNode(pack, request.destination);
   const solarCache = createMinuteSolarCache(pack);
+  const { sunsetTimestampMs } = findDaylightWindow(
+    request.departureTimestampMs,
+    pack.center.lat,
+    pack.center.lon,
+  );
 
   if (originNode === destinationNode) {
     return {
@@ -612,6 +657,9 @@ export function planSunnyRoutesOnGraph(
           sunlitPercent: 100,
           longestShadeStretchSeconds: 0,
           sunnySideCueCount: 0,
+          crossesSunset: false,
+          sunsetTimestampMs,
+          postSunsetSeconds: 0,
           steps: [],
         },
       ],
@@ -631,6 +679,7 @@ export function planSunnyRoutesOnGraph(
       request.departureTimestampMs,
       solarCache,
       preferences,
+      sunsetTimestampMs,
     );
     const sig = routeSignature(candidate.steps);
     if (!seen.has(sig)) {
@@ -685,6 +734,7 @@ export function planSunnyRoutesOnGraph(
         request.departureTimestampMs,
         solarCache,
         preferences,
+        sunsetTimestampMs,
       );
       if (
         routeSignature(alt.steps) !== routeSignature(first.steps) &&
