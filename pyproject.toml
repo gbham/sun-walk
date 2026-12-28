@@ -1,3 +1,32 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "city-pack-builder"
+version = "0.1.0"
+description = "Offline compiler for Sun Walk SWPK v2 City Packs from DGT LiDAR and OpenStreetMap data."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+ingest = [
+    "numpy>=1.26",
+    "rasterio>=1.4",
+    "pyproj>=3.6",
+    "laspy[lazrs]>=2.5",
+    "osmium>=4.0",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+city-pack-builder = "city_pack_builder.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["city_pack_builder*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
 pythonpath = ["."]

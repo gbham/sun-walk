@@ -14,8 +14,12 @@ from city_pack_builder.benchmark import (
     evaluate_photo_benchmark,
     load_photo_benchmark,
 )
-from city_pack_builder.builder import build_city_pack_from_dict
-from city_pack_builder.format import decode_city_pack
+from city_pack_builder.builder import (
+    DEFAULT_AZIMUTH_BINS,
+    build_city_pack_from_dict,
+    build_city_pack_from_real_data,
+)
+from city_pack_builder.format import DEFAULT_SAMPLE_HEIGHT_CM, decode_city_pack
 from city_pack_builder.lisbon import (
     CONCELHO_DE_LISBOA_BBOX,
     BoundaryFilterStats,
@@ -116,7 +120,15 @@ def _sha256_hex(data: bytes) -> str:
 
 def build_lisbon_release(
     *,
-    input_path: Path,
+    input_path: Path | None = None,
+    osm_pbf_path: Path | None = None,
+    dgt_laz_dir: Path | None = None,
+    dgt_mdt_dir: Path | None = None,
+    dgt_mds_dir: Path | None = None,
+    cell_size_m: float = 2.0,
+    azimuth_bins: int = DEFAULT_AZIMUTH_BINS,
+    sample_height_cm: int = DEFAULT_SAMPLE_HEIGHT_CM,
+    max_ray_dist_m: float | None = 500.0,
     release_dir: Path,
     version: str,
     city: str = "lisbon",
@@ -131,13 +143,30 @@ def build_lisbon_release(
     fallback_buildings_url: str = DEFAULT_FALLBACK_BUILDINGS_URL,
 ) -> ReleaseBuildResult:
     """Build versioned immutable Lisbon City Pack, basemap asset, manifest, and Cloudflare Pages _headers."""
-    fixture = json.loads(input_path.read_text(encoding="utf-8"))
+    if input_path is not None and osm_pbf_path is not None:
+        raise ValueError("Specify either input_path or osm_pbf_path, not both")
+    if input_path is None and osm_pbf_path is None:
+        raise ValueError("Must specify either input_path or osm_pbf_path")
 
     filter_stats: BoundaryFilterStats | None = None
-    if clip_to_lisbon:
-        fixture, filter_stats = filter_fixture_to_concelho_de_lisboa(fixture)
-
-    pack_payload = build_city_pack_from_dict(fixture)
+    if input_path is not None:
+        fixture = json.loads(input_path.read_text(encoding="utf-8"))
+        if clip_to_lisbon:
+            fixture, filter_stats = filter_fixture_to_concelho_de_lisboa(fixture)
+        pack_payload = build_city_pack_from_dict(fixture)
+    else:
+        assert osm_pbf_path is not None
+        pack_payload = build_city_pack_from_real_data(
+            osm_pbf_path=osm_pbf_path,
+            dgt_laz_dir=dgt_laz_dir,
+            dgt_mdt_dir=dgt_mdt_dir,
+            dgt_mds_dir=dgt_mds_dir,
+            clip_to_lisbon=clip_to_lisbon,
+            cell_size_m=cell_size_m,
+            azimuth_bins=azimuth_bins,
+            sample_height_cm=sample_height_cm,
+            max_ray_dist_m=max_ray_dist_m,
+        )
     check_asset_size_budget(
         len(pack_payload),
         max_bytes=max_pack_bytes,
