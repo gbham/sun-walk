@@ -7,6 +7,9 @@ const TOBLER_DECAY = 3.5;
 const TOBLER_OPTIMAL_GRADE = 0.05;
 const MAX_CLAMPED_GRADE = 1.0;
 const MIN_WALKING_SPEED_MPS = 0.25;
+/** Fastest possible Tobler downhill walking speed (at -5% grade). */
+export const MAX_WALKING_SPEED_MPS =
+  WALKING_SPEED_MPS * Math.exp(TOBLER_DECAY * TOBLER_OPTIMAL_GRADE);
 const UNDULATING_CLIMB_SECONDS_PER_METER = 3.5;
 const STAIRS_UPHILL_PACE_FACTOR = 1.35;
 const STAIRS_DOWNHILL_PACE_FACTOR = 1.2;

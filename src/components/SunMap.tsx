@@ -10,6 +10,10 @@ import {
 } from '../city-pack/manifest';
 import { findNearestStreetSegment } from '../planner/segment-sun';
 import {
+  createSegmentSpatialIndex,
+  type SegmentSpatialIndex,
+} from '../planner/spatial-index';
+import {
   isWithinLisbonBounds,
   LISBON_CENTER,
   type LocationFallbackReason,
@@ -18,10 +22,11 @@ import { ensurePmtilesProtocolRegistered } from '../map/pmtiles-protocol';
 import {
   ACTIVE_ROUTE_SOURCE_ID,
   ACTIVE_STREET_SEGMENT_LAYER_ID,
+  applyStreetSegmentSunStates,
   buildActiveRouteGeoJson,
   buildLiveGpsGeoJson,
   buildRouteEndpointsGeoJson,
-  buildStreetSegmentsGeoJson,
+  buildStaticStreetSegmentsGeoJson,
   buildSunnySideCuesGeoJson,
   createMutedBasemapStyle,
   LIVE_GPS_SOURCE_ID,
@@ -131,6 +136,8 @@ export function SunMap() {
   const workerRef = useRef<PlannerWorkerClient | null>(null);
   const packReadyRef = useRef(false);
   const packInfoRef = useRef<CityPackInfo | null>(null);
+  const segmentIndexRef = useRef<SegmentSpatialIndex | null>(null);
+  const previousSunlitRef = useRef<Uint8Array | null>(null);
   const snapshotRef = useRef<SunMapSnapshot | null>(null);
   const userSelectedSegmentRef = useRef(false);
   const userMovedMapRef = useRef(false);
@@ -238,24 +245,18 @@ export function SunMap() {
   const paintSnapshotOnMap = useCallback(
     (
       instance: maplibregl.Map,
-      packInfo: CityPackInfo,
       snapshot: SunMapSnapshot,
       waitForIdle: boolean,
     ) => {
-      const source = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
-        | GeoJSONSource
-        | undefined;
-      if (!source) return;
+      if (!instance.getSource(STREET_SEGMENTS_SOURCE_ID)) return;
 
       snapshotRef.current = snapshot;
-      source.setData(
-        buildStreetSegmentsGeoJson(packInfo.segments, snapshot.segments),
+      const { nextSunlit, sunlitCount } = applyStreetSegmentSunStates(
+        instance,
+        snapshot.segments,
+        previousSunlitRef.current,
       );
-
-      let sunlitCount = 0;
-      for (const seg of snapshot.segments) {
-        if (seg.sunlit) sunlitCount++;
-      }
+      previousSunlitRef.current = nextSunlit;
 
       const applyStatus = () => {
         if (unmountedRef.current) return;
@@ -270,6 +271,7 @@ export function SunMap() {
 
       if (waitForIdle) {
         instance.once('idle', applyStatus);
+        instance.triggerRepaint();
       } else {
         applyStatus();
       }
@@ -281,8 +283,7 @@ export function SunMap() {
     async (timestampMs: number, waitForIdle = false) => {
       const worker = workerRef.current;
       const instance = mapRef.current;
-      const packInfo = packInfoRef.current;
-      if (!worker || !instance || !packInfo || !packReadyRef.current) return;
+      if (!worker || !instance || !packReadyRef.current) return;
 
       if (paintInFlightRef.current) {
         pendingPaintTimestampRef.current = timestampMs;
@@ -293,7 +294,7 @@ export function SunMap() {
       try {
         const snapshot = await worker.evaluateSunMap(timestampMs);
         if (unmountedRef.current) return;
-        paintSnapshotOnMap(instance, packInfo, snapshot, waitForIdle);
+        paintSnapshotOnMap(instance, snapshot, waitForIdle);
       } catch (err) {
         if (unmountedRef.current) return;
         setStatus((prev) => ({
@@ -701,7 +702,11 @@ export function SunMap() {
           const nextSegmentId =
             typeof hitSegmentId === 'number'
               ? hitSegmentId
-              : findNearestStreetSegment(tappedPoint, packInfo.segments);
+              : findNearestStreetSegment(
+                  tappedPoint,
+                  packInfo.segments,
+                  segmentIndexRef.current ?? undefined,
+                );
 
           if (nextSegmentId !== null) {
             userSelectedSegmentRef.current = true;
@@ -790,7 +795,11 @@ export function SunMap() {
             }
             if (!userSelectedSegmentRef.current) {
               setActiveSegmentId(
-                findNearestStreetSegment(coords, packInfo.segments),
+                findNearestStreetSegment(
+                  coords,
+                  packInfo.segments,
+                  segmentIndexRef.current ?? undefined,
+                ),
               );
             }
           } else {
@@ -863,12 +872,29 @@ export function SunMap() {
         packReadyRef.current = true;
 
         packInfoRef.current = packInfo;
+        const segmentIndex = createSegmentSpatialIndex(packInfo.segments);
+        segmentIndexRef.current = segmentIndex;
+        previousSunlitRef.current = null;
+        const streetSource = instance.getSource(STREET_SEGMENTS_SOURCE_ID) as
+          | GeoJSONSource
+          | undefined;
+        const streetGeometryUpload = streetSource
+          ? streetSource.setData(
+              buildStaticStreetSegmentsGeoJson(packInfo.segments),
+              true,
+            )
+          : Promise.resolve();
+
         instance.jumpTo({
           center: [packInfo.center.lon, packInfo.center.lat],
           zoom: DEFAULT_MAP_ZOOM,
         });
         setActiveSegmentId(
-          findNearestStreetSegment(packInfo.center, packInfo.segments),
+          findNearestStreetSegment(
+            packInfo.center,
+            packInfo.segments,
+            segmentIndex,
+          ),
         );
 
         watchUserLocation(instance, packInfo);
@@ -901,6 +927,7 @@ export function SunMap() {
         }
 
         await Promise.all([
+          streetGeometryUpload,
           skyCoverPromise,
           warmServiceWorkerCache([
             assets.packUrl,
@@ -938,6 +965,8 @@ export function SunMap() {
       paintInFlightRef.current = false;
       pendingPaintTimestampRef.current = null;
       packReadyRef.current = false;
+      segmentIndexRef.current = null;
+      previousSunlitRef.current = null;
       mapRef.current = null;
       if (refreshTimer !== null) {
         window.clearInterval(refreshTimer);

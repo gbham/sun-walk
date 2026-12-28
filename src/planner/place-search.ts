@@ -12,6 +12,7 @@ import {
   MIN_SUNLIT_ELEVATION_DEG,
 } from './segment-sun';
 import { computeSolarPosition } from './solar';
+import type { SegmentSpatialIndex } from './spatial-index';
 
 export interface PlaceSearchRequest {
   query: string;
@@ -132,6 +133,7 @@ export function suggestSunlitPlacesInPack(
   pack: CityPack,
   segments: readonly StreetSegmentGeometry[],
   request: SunlitSuggestionsRequest,
+  spatialIndex?: SegmentSpatialIndex,
 ): SunlitPlaceSuggestion[] {
   const { azimuthDeg, elevationDeg } = computeSolarPosition(
     request.timestampMs,
@@ -154,7 +156,11 @@ export function suggestSunlitPlacesInPack(
     const distanceMeters = Math.round(approxDistanceMeters(request.near, place));
     if (distanceMeters > maxDistanceMeters) continue;
 
-    const nearestSegmentId = findNearestStreetSegment(place, segments);
+    const nearestSegmentId = findNearestStreetSegment(
+      place,
+      segments,
+      spatialIndex,
+    );
     if (nearestSegmentId === null) continue;
 
     const sunState = evaluateSegmentAtSolar(
