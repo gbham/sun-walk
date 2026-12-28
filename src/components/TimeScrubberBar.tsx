@@ -1,5 +1,11 @@
 import { formatClockTime } from '../planner/clock-format';
 import type { DaylightTimeline } from '../planner/walk-planner';
+import {
+  evaluateSkyCoverAt,
+  formatSkyCoverLabel,
+  type SkyCoverCategory,
+  type SkyCoverState,
+} from '../weather/sky-cover';
 
 const MINUTE_MS = 60_000;
 
@@ -10,6 +16,7 @@ interface TimeScrubberBarProps {
   nowTimestampMs: number;
   selectedTimestampMs: number;
   departureMode: DepartureMode;
+  skyCoverState?: SkyCoverState;
   onLeaveNow: () => void;
   onScrubTimestamp: (timestampMs: number) => void;
 }
@@ -44,6 +51,7 @@ export function TimeScrubberBar({
   nowTimestampMs,
   selectedTimestampMs,
   departureMode,
+  skyCoverState,
   onLeaveNow,
   onScrubTimestamp,
 }: TimeScrubberBarProps) {
@@ -85,6 +93,20 @@ export function TimeScrubberBar({
         : [startSample, ...visibleSamples];
   }
 
+  const skyCoverForecast =
+    skyCoverState?.status === 'ready' ? skyCoverState.forecast : null;
+  const slotSkyCovers: Array<SkyCoverCategory | null> = skyCoverForecast
+    ? barSamples.map((sample) =>
+        evaluateSkyCoverAt(skyCoverForecast, sample.timestampMs),
+      )
+    : [];
+  const selectedSkyCover: SkyCoverCategory | null = skyCoverForecast
+    ? (evaluateSkyCoverAt(skyCoverForecast, clampedValue) ??
+      slotSkyCovers.find((c): c is SkyCoverCategory => c !== null) ??
+      null)
+    : null;
+  const isSkyCoverUnavailable = skyCoverState?.status === 'unavailable-offline';
+
   const modeCaption = isPostSunset
     ? 'Preview'
     : isLeaveNow
@@ -116,12 +138,42 @@ export function TimeScrubberBar({
         <div className="time-scrubber-readout" data-testid="scrubber-time-label">
           <strong>{formatClockTime(clampedValue)}</strong>
           <span className="time-scrubber-mode">{modeCaption}</span>
+          {selectedSkyCover !== null && (
+            <span
+              className={`sky-cover-badge sky-cover-badge--${selectedSkyCover}`}
+              data-testid="sky-cover-badge"
+              data-sky-cover={selectedSkyCover}
+            >
+              {formatSkyCoverLabel(selectedSkyCover)}
+            </span>
+          )}
         </div>
 
         <span className="time-scrubber-sunset">
           Sunset {formatClockTime(maxMs)}
         </span>
       </div>
+
+      {isSkyCoverUnavailable && (
+        <p
+          className="sky-cover-unavailable"
+          data-testid="sky-cover-unavailable"
+          role="status"
+        >
+          Sky Cover unavailable (offline)
+        </p>
+      )}
+
+      {selectedSkyCover === 'overcast' && (
+        <p
+          className="sky-cover-overcast-warning"
+          data-testid="sky-cover-overcast-warning"
+          role="status"
+        >
+          Overcast sky — direct sun unlikely; Sun Walk scores still use 3D
+          geometry.
+        </p>
+      )}
 
       {isPostSunset && (
         <p
@@ -135,6 +187,26 @@ export function TimeScrubberBar({
       )}
 
       <div className="time-scrubber-track-wrap">
+        {skyCoverForecast && (
+          <div
+            className="sky-cover-bar"
+            data-testid="sky-cover-bar"
+            aria-hidden="true"
+          >
+            {barSamples.map((sample, index) => {
+              const category = slotSkyCovers[index];
+              return (
+                <span
+                  key={sample.timestampMs}
+                  className={`sky-cover-slot ${category ? `sky-cover-slot--${category}` : ''}`}
+                  data-testid="sky-cover-slot"
+                  data-sky-cover={category ?? 'none'}
+                />
+              );
+            })}
+          </div>
+        )}
+
         <div
           className="neighbourhood-sun-bar"
           data-testid="neighbourhood-sun-bar"

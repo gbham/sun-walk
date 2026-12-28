@@ -29,6 +29,11 @@ export interface PlannerWorkerClient {
   terminate(): void;
 }
 
+export const PLANNER_WORKER_URL = new URL(
+  './planner.worker.ts',
+  import.meta.url,
+).toString();
+
 export function createPlannerWorkerClient(): PlannerWorkerClient {
   const worker = new Worker(new URL('./planner.worker.ts', import.meta.url), {
     type: 'module',

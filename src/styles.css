@@ -324,6 +324,59 @@ body,
   color: #475569;
 }
 
+.sky-cover-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.sky-cover-badge--clear {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+}
+
+.sky-cover-badge--partly-cloudy {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.sky-cover-badge--overcast {
+  background: #e2e8f0;
+  color: #1e293b;
+  border: 1px solid #94a3b8;
+}
+
+.sky-cover-overcast-warning {
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  border: 1px solid #94a3b8;
+  color: #1e293b;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.sky-cover-unavailable {
+  margin: 0;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
 .time-scrubber-notice {
   margin: 0;
   padding: 3px 7px;
@@ -338,15 +391,47 @@ body,
 .time-scrubber-track-wrap {
   position: relative;
   display: flex;
-  align-items: center;
-  height: 20px;
+  flex-direction: column;
+  justify-content: center;
+  height: 22px;
+}
+
+.sky-cover-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  background: #e2e8f0;
+  pointer-events: none;
+}
+
+.sky-cover-slot {
+  flex: 1 1 0;
+  height: 100%;
+}
+
+.sky-cover-slot--clear {
+  background-color: #38bdf8;
+}
+
+.sky-cover-slot--partly-cloudy {
+  background-color: #94a3b8;
+}
+
+.sky-cover-slot--overcast {
+  background-color: #475569;
 }
 
 .neighbourhood-sun-bar {
   position: absolute;
   left: 0;
   right: 0;
-  height: 8px;
+  bottom: 4px;
+  height: 7px;
   border-radius: 999px;
   overflow: hidden;
   display: flex;

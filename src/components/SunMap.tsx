@@ -42,8 +42,15 @@ import type {
 } from '../planner/walk-planner';
 import {
   createPlannerWorkerClient,
+  PLANNER_WORKER_URL,
   type PlannerWorkerClient,
 } from '../planner/worker-client';
+import { warmServiceWorkerCache } from '../pwa/register-sw';
+import {
+  loadSkyCoverForecast,
+  readCachedSkyCoverForecast,
+  type SkyCoverState,
+} from '../weather/sky-cover';
 import { FieldDebugPanel } from './FieldDebugPanel';
 import { LocationFallbackNotice } from './LocationFallbackNotice';
 import { PlaceSearchSheet, type SelectedPlace } from './PlaceSearchSheet';
@@ -77,6 +84,14 @@ interface MapStatus {
   timestampMs: number | null;
 }
 
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 export function SunMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -108,6 +123,10 @@ export function SunMap() {
   );
   const [departureMode, setDepartureMode] =
     useState<DepartureMode>('leave-now');
+  const [skyCoverState, setSkyCoverState] = useState<SkyCoverState>(() => {
+    const cached = readCachedSkyCoverForecast(getSafeLocalStorage(), Date.now());
+    return cached ? { status: 'ready', forecast: cached } : { status: 'loading' };
+  });
   const [capAtSunset, setCapAtSunset] = useState(false);
   const [fallbackReason, setFallbackReason] =
     useState<LocationFallbackReason | null>(null);
@@ -480,6 +499,23 @@ export function SunMap() {
     let refreshTimer: number | null = null;
     let map: maplibregl.Map | null = null;
 
+    function refreshSkyCover(nowMs: number) {
+      void loadSkyCoverForecast({
+        nowMs,
+        isOnline: navigator.onLine !== false,
+        storage: getSafeLocalStorage(),
+      }).then((nextState) => {
+        if (!cancelled) {
+          setSkyCoverState(nextState);
+        }
+      });
+    }
+
+    const handleOnline = () => {
+      refreshSkyCover(Date.now());
+    };
+    window.addEventListener('online', handleOnline);
+
     function attachMapListeners(instance: maplibregl.Map) {
       instance.on('dragstart', () => {
         userMovedMapRef.current = true;
@@ -670,6 +706,16 @@ export function SunMap() {
         requestUserLocation(instance, packInfo);
 
         const bootNowMs = Date.now();
+        const skyCoverPromise = loadSkyCoverForecast({
+          nowMs: bootNowMs,
+          isOnline: navigator.onLine !== false,
+          storage: getSafeLocalStorage(),
+        }).then((nextState) => {
+          if (!cancelled) {
+            setSkyCoverState(nextState);
+          }
+        });
+
         const timeline = await workerClient.getDaylightTimeline(bootNowMs);
         if (cancelled) return;
         setDaylightTimeline(timeline);
@@ -694,11 +740,22 @@ export function SunMap() {
           initialPaintMs = bootNowMs;
         }
 
+        await Promise.all([
+          skyCoverPromise,
+          warmServiceWorkerCache([
+            assets.packUrl,
+            assets.basemap.url,
+            PLANNER_WORKER_URL,
+          ]),
+        ]);
+        if (cancelled) return;
+
         await paintAtTimestamp(initialPaintMs, true);
 
         refreshTimer = window.setInterval(() => {
           const tickNowMs = Date.now();
           setNowTimestampMs(tickNowMs);
+          refreshSkyCover(tickNowMs);
           if (routeSelectionRef.current.departureMode === 'leave-now') {
             setSelectedTimestampMs(tickNowMs);
             void paintAtTimestamp(tickNowMs, false);
@@ -725,6 +782,7 @@ export function SunMap() {
       if (refreshTimer !== null) {
         window.clearInterval(refreshTimer);
       }
+      window.removeEventListener('online', handleOnline);
       if (replanTimerRef.current !== null) {
         window.clearTimeout(replanTimerRef.current);
       }
@@ -960,6 +1018,7 @@ export function SunMap() {
           nowTimestampMs={nowTimestampMs}
           selectedTimestampMs={selectedTimestampMs}
           departureMode={departureMode}
+          skyCoverState={skyCoverState}
           onLeaveNow={handleLeaveNow}
           onScrubTimestamp={handleScrubTimestamp}
         />
